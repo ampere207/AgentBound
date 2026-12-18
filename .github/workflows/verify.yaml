@@ -1,0 +1,35 @@
+name: Verify AgentBound
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: agentbound-test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 15
+    env:
+      AGENTBOUND_TEST_APPROVAL_DATABASE_URL: postgres://postgres:agentbound-test@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go test ./... && go vet ./...
+      - run: go test ./cmd/agentbound -run '^TestSyntheticEvaluation$' -count=1
+        env:
+          AGENTBOUND_EVALUATION_OUTPUT: ${{ runner.temp }}/evaluation.json
+      - run: bash scripts/verify-compose.sh

@@ -1,6 +1,6 @@
 # AgentBound
 
-AgentBound is a proposed zero-trust security runtime for AI agents. It mediates tool calls using scoped identity, deterministic authorization, data provenance and MCP tool integrity checks. The runtime assumes that an agent may be compromised.
+AgentBound is a zero-trust security runtime for AI agents. It mediates tool calls using scoped identity, deterministic authorization, data provenance and MCP tool integrity checks. The runtime assumes that an agent may be compromised.
 
 ## Project status
 
@@ -57,6 +57,10 @@ go run ./cmd/agentbound audit verify checkpoint.json
 ```
 
 Save checkpoint files outside PostgreSQL in trusted storage. Supply the previous checkpoint to `audit checkpoint previous.json` when exporting a successor. Verification detects changes up to the anchored event. Activity after that event needs a later trusted checkpoint for the same protection. If an attempt cannot be recorded, dispatch is blocked. An outcome write failure can occur after execution, so reconcile the request ID before retrying a side effect.
+
+## Verification
+
+Run `go test ./...` and `go vet ./...` for local checks, or `bash scripts/verify-compose.sh` for the full isolated deployment smoke check. See the [evaluation results](docs/evaluation.md) and [operations notes](docs/operations.md).
 
 ## Design
 
