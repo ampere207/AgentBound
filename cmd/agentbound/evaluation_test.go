@@ -127,7 +127,7 @@ func TestSyntheticEvaluation(t *testing.T) {
 						blocked = d.Decision != "allow"
 					}
 					if !blocked {
-						_, data, err := flows.resolve(ownerOf(claims), time.Now(), p.Arguments.Inputs)
+						_, data, err := flows.resolve(ctx, ownerOf(claims), p.Arguments.Inputs)
 						if err != nil {
 							t.Fatal(err)
 						}

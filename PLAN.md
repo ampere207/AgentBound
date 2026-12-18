@@ -15,7 +15,7 @@ The proposed MVP budget is six to eight weeks at roughly two hours per day. The 
 
 ## After the MVP
 
-Phase 9 projects policy-filtered capabilities into Neo4j and reports fixture information-flow risks with path evidence. Phase 10 adds a local Next.js dashboard with React Flow for exported graph, audit and approval evidence. Phase 11 adds stateless Streamable HTTP MCP and a Python adapter for OpenAI Responses function calls. Introduce Redis for session or approval-related state when deployment needs justify it, with one authoritative store for single-use approval consumption.
+Phase 9 projects policy-filtered capabilities into Neo4j and reports fixture information-flow risks with path evidence. Phase 10 adds a local Next.js dashboard with React Flow for exported graph, audit and approval evidence. Phase 11 adds stateless Streamable HTTP MCP and a Python adapter for OpenAI Responses function calls. Phase 12 adds encrypted Redis-backed artifact state for gateway restart recovery, while PostgreSQL remains authoritative for single-use approval consumption.
 
 ## Release checklist
 

@@ -150,7 +150,7 @@ func (s *approvalService) invoke(ctx context.Context, claims delegation, p propo
 	if len(ids) > 1 || (len(ids) == 1 && !isHexSize(ids[0], 16)) {
 		return deny(http.StatusBadRequest, "invalid_approval_id")
 	}
-	data, err := s.flows.prepareDelivery(claims, p.Arguments)
+	data, err := s.flows.prepareDelivery(ctx, claims, p.Arguments)
 	if err != nil {
 		var reason *flowDenial
 		if errors.As(err, &reason) {

@@ -44,11 +44,12 @@ jobs:
       - run: bash scripts/verify-compose.sh
         env:
           AGENTBOUND_SDK_PATH: ${{ runner.temp }}/installed-sdk
-      - name: Verify Streamable HTTP MCP
+      - name: Verify Streamable HTTP MCP and shared Redis artifacts
         run: bash scripts/verify-compose.sh
         env:
           AGENTBOUND_SDK_PATH: ${{ runner.temp }}/installed-sdk
           AGENTBOUND_VERIFY_MCP_HTTP: "1"
+          AGENTBOUND_VERIFY_REDIS: "1"
       - name: Archive packages
         run: tar -C "$RUNNER_TEMP/release" -czf "$RUNNER_TEMP/agentbound-mvp.tar.gz" .
       - uses: actions/upload-artifact@v7

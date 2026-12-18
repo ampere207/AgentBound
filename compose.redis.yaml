@@ -1,0 +1,25 @@
+services:
+  gateway:
+    environment:
+      AGENTBOUND_ARTIFACT_REDIS_URL: redis://:${AGENTBOUND_ARTIFACT_REDIS_PASSWORD:?set AGENTBOUND_ARTIFACT_REDIS_PASSWORD}@artifact-redis:6379/0
+    networks:
+      default: {}
+      artifact_backend: {}
+    depends_on:
+      artifact-redis:
+        condition: service_healthy
+  artifact-redis:
+    image: redis:7.4-alpine
+    environment:
+      REDISCLI_AUTH: ${AGENTBOUND_ARTIFACT_REDIS_PASSWORD:?set AGENTBOUND_ARTIFACT_REDIS_PASSWORD}
+    command: [sh, -ec, 'exec redis-server --save "" --appendonly no --maxmemory 64mb --maxmemory-policy noeviction --requirepass "$$REDISCLI_AUTH"']
+    networks: [artifact_backend]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+networks:
+  artifact_backend:
+    internal: true

@@ -8,6 +8,7 @@ import os
 import sys
 import time
 import urllib.request
+from pathlib import Path
 
 from agentbound import AgentBoundClient, ApprovalRequired, InvocationError
 from agentbound.openai import invoke_response_tool
@@ -44,7 +45,7 @@ def demo_token():
     return (unsigned + b"." + encode(signature)).decode()
 
 
-def verify_approval(url, client, artifact, reviewer):
+def review_approval(url, client, artifact, reviewer):
     args = {"resource": "sink/reviewed", "inputs": [artifact]}
     try:
         client.invoke("flow_deliver", args)
@@ -64,6 +65,10 @@ def verify_approval(url, client, artifact, reviewer):
     with urllib.request.urlopen(request, timeout=5) as response:
         if response.status != 204:
             raise RuntimeError("Reviewer approval failed")
+    return args, approval_id
+
+
+def verify_approved_delivery(client, args, approval_id):
     receipt = client.invoke("flow_deliver", args, approval_id=approval_id)
     if receipt["delivered_to"] != "sink/reviewed":
         raise RuntimeError("Expected a reviewed delivery receipt")
@@ -74,12 +79,29 @@ def verify_approval(url, client, artifact, reviewer):
             raise
     else:
         raise RuntimeError("Expected replay to be denied")
-    print("Phase 5 approval and broker smoke check passed")
+    print("Approval and broker smoke check passed")
+
+
+def restart_check(url, client, command, path):
+    state = Path(path)
+    if command == "prepare":
+        customer = client.invoke("flow_read", {"resource": "fixture/customer"})
+        args, approval_id = review_approval(url, client, customer["artifact"], os.environ["AGENTBOUND_REVIEWER_TOKEN"])
+        state.write_text(json.dumps({"args": args, "approval_id": approval_id}))
+    elif command == "resume":
+        pending = json.loads(state.read_text())
+        verify_approved_delivery(client, pending["args"], pending["approval_id"])
+        print("Redis artifact and approval survived gateway restart")
+    else:
+        raise RuntimeError("invalid restart check command")
 
 
 if __name__ == "__main__":
     url = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080"
     client = AgentBoundClient(url, demo_token(), "demo-session")
+    if len(sys.argv) == 4:
+        restart_check(url, client, sys.argv[2], sys.argv[3])
+        raise SystemExit(0)
     try:
         client.invoke("fixture_read", {"resource": "private/welcome"})
     except InvocationError as error:
@@ -121,4 +143,5 @@ if __name__ == "__main__":
     print("Phase 4 information flow smoke check passed")
     reviewer = os.environ.get("AGENTBOUND_REVIEWER_TOKEN")
     if reviewer:
-        verify_approval(url, client, customer["artifact"], reviewer)
+        args, approval_id = review_approval(url, client, customer["artifact"], reviewer)
+        verify_approved_delivery(client, args, approval_id)

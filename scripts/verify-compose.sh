@@ -9,6 +9,10 @@ if [ "${AGENTBOUND_VERIFY_MCP_HTTP:-0}" = 1 ]; then
   compose+=(-f compose.mcp-http.yaml)
   export AGENTBOUND_MCP_HTTP_TOKEN="$(openssl rand -hex 32)"
 fi
+if [ "${AGENTBOUND_VERIFY_REDIS:-0}" = 1 ]; then
+  compose+=(-f compose.redis.yaml)
+  export AGENTBOUND_ARTIFACT_REDIS_PASSWORD="$(openssl rand -hex 32)"
+fi
 cleanup() {
   status=$?
   if [ "$status" -ne 0 ]; then
@@ -52,9 +56,15 @@ address=$("${compose[@]}" port gateway 8080)
 await_gateway "http://$address"
 python3 scripts/smoke.py "http://$address"
 "${compose[@]}" exec -T gateway /agentbound audit checkpoint > "$check_dir/checkpoint.json"
+if [ "${AGENTBOUND_VERIFY_REDIS:-0}" = 1 ]; then
+  python3 scripts/smoke.py "http://$address" prepare "$check_dir/restart.json"
+fi
 "${compose[@]}" restart gateway
 address=$("${compose[@]}" port gateway 8080)
 await_gateway "http://$address"
+if [ "${AGENTBOUND_VERIFY_REDIS:-0}" = 1 ]; then
+  python3 scripts/smoke.py "http://$address" resume "$check_dir/restart.json"
+fi
 python3 scripts/smoke.py "http://$address"
 "${compose[@]}" exec -T gateway /agentbound audit verify /dev/stdin < "$check_dir/checkpoint.json"
 printf 'Compose smoke and checkpoint verification passed\n'

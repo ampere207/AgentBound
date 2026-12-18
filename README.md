@@ -26,7 +26,7 @@ A changed tool definition quarantines the fixture for the life of the gateway pr
 
 Use `flow_read` with a fixture source to get an opaque artifact handle. Pass handles in `arguments.inputs` to `flow_model` on `model/local` or pass one handle to `flow_deliver` on a named sink. Each operation still needs a matching delegation scope.
 
-The local model fixture runs inside the gateway. Handles inherit the highest confidentiality, lowest integrity, and combined source provenance of their inputs. Raw content stays inside the runtime and authorized synthetic sinks. The internal sink accepts confidential artifacts, the external sink accepts public artifacts, and the trusted sink also requires trusted integrity. In-memory handles are bound to the signed user, agent, and session and expire with their source artifacts or delegation. Restarting clears handles and local deliveries.
+The local model fixture runs inside the gateway. Handles inherit the highest confidentiality, lowest integrity, and combined source provenance of their inputs. Raw content stays inside the runtime and authorized synthetic sinks. The internal sink accepts confidential artifacts, the external sink accepts public artifacts, and the trusted sink also requires trusted integrity. In-memory handles are bound to the signed user, agent, and session and expire with their source artifacts or delegation. The default in-memory store loses handles on gateway restart.
 
 ## Reviewed delivery
 
@@ -40,7 +40,7 @@ docker compose -f compose.yaml -f compose.approvals.yaml up --build -d
 PYTHONPATH=sdk/python python3 scripts/smoke.py
 ```
 
-A scoped `flow_deliver` call to `sink/reviewed` returns an approval ID. A reviewer reads `GET /v1/approvals/{id}` with the reviewer bearer token, inspects the operation, then sends `POST` to the same URL with the reviewed digest quoted in `If-Match`. The agent retries the original arguments with `X-AgentBound-Approval` or the SDK’s `approval_id` parameter. PostgreSQL consumes the approval before dispatch. A failed or ambiguous delivery still consumes it. The approval record persists across restarts, while its in-memory artifact becomes invalid after a gateway restart.
+A scoped `flow_deliver` call to `sink/reviewed` returns an approval ID. A reviewer reads `GET /v1/approvals/{id}` with the reviewer bearer token, inspects the operation, then sends `POST` to the same URL with the reviewed digest quoted in `If-Match`. The agent retries the original arguments with `X-AgentBound-Approval` or the SDK’s `approval_id` parameter. PostgreSQL consumes the approval before dispatch. A failed or ambiguous delivery still consumes it. The approval record persists across restarts, while in-memory artifacts become invalid after a gateway restart.
 
 Set `AGENTBOUND_TEST_APPROVAL_DATABASE_URL` to a disposable PostgreSQL database to include the expiry and concurrent replay check in `go test ./...`.
 
@@ -97,6 +97,12 @@ Run `npm test` and `npm run build` from `dashboard/` to verify the parser and bu
 The gateway defaults to MCP over stdio. To use the isolated Streamable HTTP fixture, set `AGENTBOUND_MCP_HTTP_TOKEN="$(openssl rand -hex 32)"` and run `docker compose -f compose.yaml -f compose.mcp-http.yaml up --build` with the usual gateway environment. The HTTP client supports stateless JSON responses for the pinned tool and applies the same authorization, definition pinning, and argument schema checks as stdio. SSE and stateful MCP sessions are outside this integration.
 
 For OpenAI Responses function calls, use `agentbound.openai.invoke_response_tool(client, item.model_dump())`. It sends each proposed call through the gateway and returns a `function_call_output` item after success. The adapter makes no model API calls. Run `AGENTBOUND_VERIFY_MCP_HTTP=1 bash scripts/verify-compose.sh` to check the HTTP integration end to end.
+
+## Shared artifacts with Redis
+
+Add `-f compose.redis.yaml` to the Compose command and set `AGENTBOUND_ARTIFACT_REDIS_PASSWORD="$(openssl rand -hex 32)"`. The gateway encrypts artifacts before storing them in Redis. Gateways sharing the same artifact database and delegation key can resume a flow after a gateway restart while the artifact and delegation are valid. PostgreSQL still consumes approvals and prevents a second delivery.
+
+For a standalone gateway, use `AGENTBOUND_ARTIFACT_REDIS_URL`. Use a dedicated password-protected Redis database and `rediss://` outside the isolated demo. Loss of Redis data or rotation of the delegation key invalidates existing handles. The demo Redis deployment is ephemeral.
 
 ## Design
 

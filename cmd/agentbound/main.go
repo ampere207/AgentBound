@@ -294,6 +294,20 @@ func main() {
 	}
 	auth := verifier{issuer: issuer, key: key}
 	flows := newFlowRuntime()
+	var sharedArtifacts *redisArtifacts
+	if address := os.Getenv("AGENTBOUND_ARTIFACT_REDIS_URL"); address != "" {
+		sharedArtifacts, err = newRedisArtifacts(address, key)
+		if err != nil {
+			log.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		err = sharedArtifacts.ping(ctx)
+		cancel()
+		if err != nil {
+			log.Fatal("could not connect to artifact Redis")
+		}
+		flows.artifacts = sharedArtifacts
+	}
 	approvals, err := configureApprovals(flows)
 	if err != nil {
 		log.Fatal(err)
@@ -313,6 +327,9 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	var checks []func(context.Context) error
+	if sharedArtifacts != nil {
+		checks = append(checks, sharedArtifacts.ping)
+	}
 	if approvals != nil {
 		checks = append(checks, approvals.store.db.PingContext)
 	}

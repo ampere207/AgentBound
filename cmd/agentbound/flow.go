@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -47,8 +45,7 @@ type storedFlowData struct {
 }
 
 type flowRuntime struct {
-	mu        sync.Mutex
-	artifacts map[string]storedFlowData
+	artifacts artifactStore
 	model     func(context.Context, []string) (string, error)
 	deliver   func(context.Context, string, string) error
 }
@@ -77,7 +74,7 @@ func newFlowRuntime() *flowRuntime {
 	// The synthetic sinks retain a single local delivery each.
 	delivered := make(map[string]string)
 	return &flowRuntime{
-		artifacts: make(map[string]storedFlowData),
+		artifacts: &memoryArtifacts{items: make(map[string]storedFlowData)},
 		model: func(ctx context.Context, inputs []string) (string, error) {
 			if err := ctx.Err(); err != nil {
 				return "", err
@@ -122,12 +119,12 @@ func (f *flowRuntime) execute(ctx context.Context, claims delegation, p proposal
 		if !ok || len(args.Inputs) != 0 {
 			return nil, errFlowInput
 		}
-		return f.store(owner, now, claims.ExpiresAt, data)
+		return f.store(ctx, owner, now, claims.ExpiresAt, data)
 	case "flow_model":
 		if args.Resource != "model/local" || len(args.Inputs) == 0 {
 			return nil, errFlowInput
 		}
-		data, texts, err := f.resolve(owner, now, args.Inputs)
+		data, texts, err := f.resolve(ctx, owner, args.Inputs)
 		if err != nil {
 			return nil, err
 		}
@@ -139,12 +136,12 @@ func (f *flowRuntime) execute(ctx context.Context, claims delegation, p proposal
 			return nil, errors.New("model output exceeds fixture limit")
 		}
 		data.text = text
-		return f.store(owner, time.Now(), claims.ExpiresAt, data)
+		return f.store(ctx, owner, time.Now(), claims.ExpiresAt, data)
 	case "flow_deliver":
 		if args.Resource == "sink/reviewed" {
 			return nil, errFlowInput
 		}
-		data, err := f.prepareDelivery(claims, args)
+		data, err := f.prepareDelivery(ctx, claims, args)
 		if err != nil {
 			return nil, err
 		}
@@ -160,11 +157,11 @@ func ownerOf(claims delegation) flowOwner {
 	return flowOwner{claims.Issuer, claims.Agent, claims.User, claims.Session}
 }
 
-func (f *flowRuntime) prepareDelivery(claims delegation, args arguments) (flowData, error) {
+func (f *flowRuntime) prepareDelivery(ctx context.Context, claims delegation, args arguments) (flowData, error) {
 	if len(args.Inputs) != 1 {
 		return flowData{}, errFlowInput
 	}
-	data, texts, err := f.resolve(ownerOf(claims), time.Now(), args.Inputs)
+	data, texts, err := f.resolve(ctx, ownerOf(claims), args.Inputs)
 	if err != nil {
 		return flowData{}, err
 	}
@@ -195,7 +192,7 @@ func sinkLimits(resource string) (confidentiality, integrity, bool) {
 	}
 }
 
-func (f *flowRuntime) store(owner flowOwner, now time.Time, expiry int64, data flowData) (json.RawMessage, error) {
+func (f *flowRuntime) store(ctx context.Context, owner flowOwner, now time.Time, expiry int64, data flowData) (json.RawMessage, error) {
 	expires := time.Unix(expiry, 0)
 	if limit := now.Add(flowTTL); limit.Before(expires) {
 		expires = limit
@@ -206,26 +203,14 @@ func (f *flowRuntime) store(owner flowOwner, now time.Time, expiry int64, data f
 	if !now.Before(expires) {
 		return nil, errProvenance
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for id, item := range f.artifacts {
-		if !now.Before(item.data.expires) {
-			delete(f.artifacts, id)
-		}
-	}
-	if len(f.artifacts) >= maxFlowArtifacts {
-		return nil, &flowDenial{http.StatusServiceUnavailable, "artifact_capacity"}
-	}
-	var randomID [16]byte
-	if _, err := rand.Read(randomID[:]); err != nil {
+	id, err := randomAuditID()
+	if err != nil {
 		return nil, err
 	}
-	id := hex.EncodeToString(randomID[:])
-	if _, exists := f.artifacts[id]; exists {
-		return nil, errors.New("artifact identifier collision")
-	}
 	data.expires = expires
-	f.artifacts[id] = storedFlowData{data: data, owner: owner}
+	if err := f.artifacts.put(ctx, id, storedFlowData{data: data, owner: owner}); err != nil {
+		return nil, err
+	}
 	return json.Marshal(map[string]any{
 		"artifact": id, "provenance": data.provenance,
 		"confidentiality": [...]string{"public", "internal", "confidential", "restricted"}[data.secrecy],
@@ -233,24 +218,31 @@ func (f *flowRuntime) store(owner flowOwner, now time.Time, expiry int64, data f
 	})
 }
 
-func (f *flowRuntime) resolve(owner flowOwner, now time.Time, ids []string) (flowData, []string, error) {
+func (f *flowRuntime) resolve(ctx context.Context, owner flowOwner, ids []string) (flowData, []string, error) {
 	if len(ids) > maxFlowInputs {
 		return flowData{}, nil, errFlowInput
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	combined := flowData{integrity: trusted}
-	texts := make([]string, 0, len(ids))
 	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
-		item, ok := f.artifacts[id]
-		if !ok || item.owner != owner || !now.Before(item.data.expires) {
+		if !isHexSize(id, 16) {
 			return flowData{}, nil, errProvenance
 		}
 		if seen[id] {
 			return flowData{}, nil, errFlowInput
 		}
 		seen[id] = true
+	}
+	items, err := f.artifacts.get(ctx, ids)
+	if err != nil {
+		return flowData{}, nil, err
+	}
+	combined := flowData{integrity: trusted}
+	texts := make([]string, 0, len(ids))
+	now := time.Now()
+	for _, item := range items {
+		if item.owner != owner || !now.Before(item.data.expires) {
+			return flowData{}, nil, errProvenance
+		}
 		if combined.expires.IsZero() || item.data.expires.Before(combined.expires) {
 			combined.expires = item.data.expires
 		}
