@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"mime"
@@ -71,6 +72,17 @@ func invokeTool(auth verifier, rules policy, execute func(context.Context, propo
 			return
 		}
 		result, err := execute(ctx, p)
+		if errors.Is(err, errToolQuarantined) || errors.Is(err, errToolArguments) {
+			evaluated.Decision = "deny"
+			if errors.Is(err, errToolQuarantined) {
+				evaluated.Reason = "tool_quarantined"
+				respond(http.StatusConflict, evaluated)
+			} else {
+				evaluated.Reason = "tool_schema_mismatch"
+				respond(http.StatusBadRequest, evaluated)
+			}
+			return
+		}
 		if err != nil {
 			evaluated.Reason = "execution_failed"
 			respond(http.StatusBadGateway, evaluated)
@@ -124,6 +136,21 @@ func readObject(d *json.Decoder, fields map[string]func() error) error {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "tool-pin" {
+		definition, err := io.ReadAll(io.LimitReader(os.Stdin, 65537))
+		if err != nil || len(definition) > 65536 {
+			log.Fatal("could not read tool definition within size limit")
+		}
+		pin, schema, err := toolDefinition(definition, "fixture_read")
+		if err != nil {
+			log.Fatal(err)
+		}
+		if _, err := compileToolSchema(schema); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(pin)
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "fixture" {
 		if err := serveFixture(os.Stdin, os.Stdout); err != nil {
 			log.Fatal(err)
@@ -131,7 +158,7 @@ func main() {
 		return
 	}
 	if len(os.Args) != 1 {
-		log.Fatal("usage: agentbound")
+		log.Fatal("usage: agentbound [tool-pin]")
 	}
 	executable, err := os.Executable()
 	if err != nil {
@@ -150,10 +177,14 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	registry, err := newToolRegistry(os.Getenv("AGENTBOUND_TOOL_PIN"))
+	if err != nil {
+		log.Fatal(err)
+	}
 	auth := verifier{issuer: issuer, key: key}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/invoke", invokeTool(auth, rules, func(ctx context.Context, p proposal) (json.RawMessage, error) {
-		return executeFixture(ctx, executable, p)
+		return executeFixture(ctx, executable, registry, p)
 	}))
 	srv := &http.Server{Addr: addr, Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 8 * time.Second, IdleTimeout: 30 * time.Second}
 	log.Printf("AgentBound listening on %s", addr)

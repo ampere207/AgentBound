@@ -4,19 +4,23 @@ AgentBound is a proposed zero-trust security runtime for AI agents. It mediates 
 
 ## Project status
 
-Phase 2 authenticates signed agent delegations and evaluates scoped tool calls with embedded OPA/Rego. The synthetic MCP fixture runs over stdio without a network listener.
+The gateway authenticates signed agent delegations, evaluates scoped calls with embedded OPA/Rego, and verifies the MCP tool definition and argument schema before execution. The synthetic MCP fixture runs over stdio without a network listener.
 
 ```sh
 export AGENTBOUND_ISSUER=agentbound-local
 export AGENTBOUND_DELEGATION_KEY="$(openssl rand -hex 32)"
 docker compose up --build -d
-python3 scripts/smoke.py
+PYTHONPATH=sdk/python python3 scripts/smoke.py
 docker compose down
 ```
 
 With the same environment, `go run ./cmd/agentbound` runs the gateway locally. Run `go test ./...` to verify authorization and dispatch.
 
 Send `POST /v1/invoke` with a bearer token, `X-AgentBound-Session`, and JSON fields `tool` and `arguments.resource`. The gateway requires an HS256 token with type `agentbound-delegation+jwt`, the configured issuer, audience `agentbound-gateway`, expiry, agent subject, delegated user, session ID, and exact tool/resource scopes. The request session must match the signed session. The embedded policy permits only `fixture_read` on `public/welcome`. The smoke script acts as both issuer and client for local testing. In a deployment, only the trusted issuer and gateway receive the signing key, and the agent receives its scoped token.
+
+Install the SDK with `python3 -m pip install ./sdk/python`. Use `AgentBoundClient(base_url, token, session).invoke("fixture_read", {"resource": "public/welcome"})` for application calls.
+
+A changed tool definition quarantines the fixture for the life of the gateway process. The configured pin is checked again on startup's first authorized call. After reviewing a new definition, compute its pin with `go run ./cmd/agentbound tool-pin < reviewed-tool.json`, set `AGENTBOUND_TOOL_PIN`, and restart the gateway. Persistent quarantine across restarts is outside this phase.
 
 ## Design
 

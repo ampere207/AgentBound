@@ -11,6 +11,7 @@ import (
 )
 
 const protocolVersion = "2025-11-25"
+const fixtureTool = `{"description":"Read the synthetic welcome fixture.","inputSchema":{"additionalProperties":false,"properties":{"resource":{"enum":["public/welcome"],"type":"string"}},"required":["resource"],"type":"object"},"name":"fixture_read"}`
 
 type message struct {
 	Version string          `json:"jsonrpc"`
@@ -26,7 +27,7 @@ type rpcError struct {
 	Message string `json:"message"`
 }
 
-func executeFixture(ctx context.Context, executable string, p proposal) (json.RawMessage, error) {
+func executeFixture(ctx context.Context, executable string, registry *toolRegistry, p proposal) (json.RawMessage, error) {
 	cmd := exec.CommandContext(ctx, executable, "fixture")
 	cmd.Env = []string{}
 	cmd.WaitDelay = time.Second
@@ -70,14 +71,41 @@ func executeFixture(ctx context.Context, executable string, p proposal) (json.Ra
 	}
 	var negotiated struct {
 		ProtocolVersion string `json:"protocolVersion"`
+		ServerInfo      struct {
+			Name string `json:"name"`
+		} `json:"serverInfo"`
+		Capabilities struct {
+			Tools *struct{} `json:"tools"`
+		} `json:"capabilities"`
 	}
-	if json.Unmarshal(init, &negotiated) != nil || negotiated.ProtocolVersion != protocolVersion {
+	if json.Unmarshal(init, &negotiated) != nil || negotiated.ProtocolVersion != protocolVersion ||
+		negotiated.ServerInfo.Name != "agentbound-fixture" || negotiated.Capabilities.Tools == nil {
 		return nil, errors.New("unsupported fixture protocol")
 	}
 	if err := out.Encode(message{Version: "2.0", Method: "notifications/initialized"}); err != nil {
 		return nil, err
 	}
-	return call(2, "tools/call", map[string]any{"name": p.Tool, "arguments": p.Arguments})
+	return callRegisteredTool(ctx, registry, call, p)
+}
+
+func callRegisteredTool(ctx context.Context, registry *toolRegistry, call func(int, string, any) (json.RawMessage, error), p proposal) (json.RawMessage, error) {
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if registry.quarantined {
+		return nil, errToolQuarantined
+	}
+	listing, err := call(2, "tools/list", nil)
+	if err != nil {
+		return nil, err
+	}
+	args := map[string]any{"resource": p.Arguments.Resource}
+	if err := registry.verify(listing, p.Tool, args); err != nil {
+		return nil, err
+	}
+	return call(3, "tools/call", map[string]any{"name": p.Tool, "arguments": args})
 }
 
 func serveFixture(reader io.Reader, writer io.Writer) error {
@@ -105,7 +133,7 @@ func serveFixture(reader io.Reader, writer io.Writer) error {
 			initialized = true
 			continue
 		case "tools/list":
-			reply.Result = json.RawMessage(`{"tools":[{"name":"fixture_read","inputSchema":{"type":"object","properties":{"resource":{"type":"string"}},"required":["resource"],"additionalProperties":false}}]}`)
+			reply.Result = json.RawMessage(`{"tools":[` + fixtureTool + `]}`)
 		case "tools/call":
 			var params struct {
 				Name      string    `json:"name"`

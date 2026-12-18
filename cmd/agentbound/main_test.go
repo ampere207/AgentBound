@@ -47,6 +47,10 @@ func TestInvocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registry, err := newToolRegistry("")
+	if err != nil {
+		t.Fatal(err)
+	}
 	key := bytes.Repeat([]byte{7}, 32)
 	otherKey := bytes.Repeat([]byte{1}, 32)
 	auth := verifier{issuer: "test-issuer", key: key}
@@ -66,7 +70,7 @@ func TestInvocation(t *testing.T) {
 	dispatches := 0
 	h := invokeTool(auth, rules, func(ctx context.Context, p proposal) (json.RawMessage, error) {
 		dispatches++
-		return executeFixture(ctx, binary, p)
+		return executeFixture(ctx, binary, registry, p)
 	})
 	const allowed = `{"tool":"fixture_read","arguments":{"resource":"public/welcome"}}`
 	private := strings.Replace(allowed, "public/welcome", "private/welcome", 1)
