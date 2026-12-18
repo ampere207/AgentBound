@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="260" viewBox="0 0 1040 260" role="img" aria-labelledby="title desc">
+  <title id="title">AgentBound</title>
+  <desc id="desc">A shield between an agent’s proposed action and its possible outcomes.</desc>
+  <defs>
+    <linearGradient id="surface" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#0c1422"/><stop offset="1" stop-color="#10262d"/>
+    </linearGradient>
+    <pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#5ee9c0" opacity=".19"/>
+    </pattern>
+  </defs>
+  <rect x="1" y="1" width="1038" height="258" rx="22" fill="url(#surface)" stroke="#264658" stroke-width="2"/>
+  <rect x="650" y="22" width="366" height="216" rx="16" fill="url(#grid)"/>
+  <g transform="translate(57 50)">
+    <rect width="52" height="52" rx="13" fill="#123b39" stroke="#398a77"/>
+    <path d="M26 10 39 16v10c0 8-8 14-13 17-5-3-13-9-13-17V16Z" fill="none" stroke="#79f0cc" stroke-width="2.5"/>
+    <path d="m20 26 4 4 8-9" fill="none" stroke="#79f0cc" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="126" y="83" fill="#83e8ca" font-family="monospace" font-size="15" letter-spacing="3">AI AGENT SECURITY</text>
+  <text x="53" y="164" fill="#eef7ff" font-family="system-ui,sans-serif" font-size="72" font-weight="750" letter-spacing="-3">AgentBound</text>
+  <text x="58" y="209" fill="#adc4d4" font-family="system-ui,sans-serif" font-size="22">Zero-trust security for AI tool calls</text>
+  <g fill="none" stroke="#407871" stroke-width="2">
+    <path d="M682 130h77m76 0h42V73h34m-34 57h34m-34 0v57h34"/>
+  </g>
+  <circle cx="682" cy="130" r="6" fill="#79f0cc"/>
+  <rect x="759" y="90" width="76" height="80" rx="15" fill="#143a3a" stroke="#59bd9e"/>
+  <path d="M797 106 814 113v13c0 11-9 19-17 24-8-5-17-13-17-24v-13Z" fill="none" stroke="#79f0cc" stroke-width="3"/>
+  <g font-family="monospace" font-size="13" text-anchor="middle">
+    <rect x="910" y="59" width="85" height="28" rx="6" fill="#19433b"/><text x="952" y="78" fill="#a4f7d9">ALLOW</text>
+    <rect x="910" y="116" width="85" height="28" rx="6" fill="#473522"/><text x="952" y="135" fill="#ffdbab">REVIEW</text>
+    <rect x="910" y="173" width="85" height="28" rx="6" fill="#442936"/><text x="952" y="192" fill="#ffc7d7">DENY</text>
+  </g>
+</svg>

@@ -1,10 +1,20 @@
 # AgentBound
 
+<p align="center">
+  <img src="docs/assets/agentbound-banner.svg" alt="AgentBound shield and three tool-call outcomes: allow, review, and deny" width="100%">
+</p>
+
+<p align="center">
+  <img src="docs/assets/technology-badges.svg" alt="Go, Python, MCP, OPA and Rego, PostgreSQL, Redis, Neo4j, and Next.js">
+</p>
+
+<p align="center">
+  <a href="https://github.com/ampere207/AgentBound/actions/workflows/verify.yaml"><img src="https://github.com/ampere207/AgentBound/actions/workflows/verify.yaml/badge.svg" alt="AgentBound CI status"></a>
+</p>
+
 **A zero-trust security gateway for AI agents that use tools.**
 
-[![Verify AgentBound](https://github.com/ampere207/AgentBound/actions/workflows/verify.yaml/badge.svg)](https://github.com/ampere207/AgentBound/actions/workflows/verify.yaml)
-
-[Quickstart](#quickstart) · [How it works](#how-it-works) · [Dashboard](#explore-the-evidence) · [Evaluation](#evaluation) · [Scope](#scope-and-limits)
+[Quickstart](#quickstart) · [Architecture](#how-it-works) · [Dashboard](#explore-the-evidence) · [Evaluation](#evaluation) · [Scope](#scope-and-limits)
 
 Imagine an AI support agent reads a confidential customer record, summarizes it, and tries to send the summary outside the company. It may have permission to send messages, but the summary still contains confidential information. **AgentBound allows delivery to an authorized internal destination and blocks delivery to the external one.** The decision happens before the destination receives anything.
 
@@ -55,9 +65,27 @@ flowchart LR
 | **Audit evidence** | A request ID ties the decision, dispatch attempt, and outcome together. The hash-chained ledger uses fingerprints for sensitive fields and supports verification against a checkpoint saved outside the database. |
 | **Shared artifact state** | Optional Redis storage holds encrypted, expiring artifacts so valid handles can survive a gateway restart. PostgreSQL still controls single-use approval consumption. |
 
+### Follow a confidential summary
+
+```mermaid
+flowchart LR
+    C["Customer record"] -->|"Confidential handle"| M["Model summarizes it"]
+    M -->|"Summary inherits confidentiality"| G{"Destination policy"}
+    G -->|"Allowed"| I["Authorized internal inbox"]
+    G -->|"Blocked"| X["External destination"]
+    classDef allowed fill:#153c34,stroke:#6ee7bd,color:#e2fff5
+    classDef blocked fill:#432732,stroke:#eb91a8,color:#ffe9ef
+    class I allowed
+    class X blocked
+```
+
 ## Explore the evidence
 
 The dashboard opens with sample data and can import real exports. It lets you follow flagged paths, filter authorization outcomes, and inspect saved approval records. Imports stay in the browser tab.
+
+![AgentBound dashboard with a selected capability path, the blocking rule, and recent audit outcomes](docs/assets/dashboard-demo.png)
+
+*Dashboard preview with synthetic demo evidence.*
 
 ```sh
 cd dashboard
