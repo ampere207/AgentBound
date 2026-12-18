@@ -64,7 +64,7 @@ func executeFixture(ctx context.Context, executable string, registry *toolRegist
 	}
 	init, err := call(1, "initialize", map[string]any{
 		"protocolVersion": protocolVersion, "capabilities": map[string]any{},
-		"clientInfo": map[string]string{"name": "AgentBound", "version": "0.1.0"},
+		"clientInfo": map[string]string{"name": "AgentBound", "version": version},
 	})
 	if err != nil {
 		return nil, err
@@ -128,7 +128,7 @@ func serveFixture(reader io.Reader, writer io.Writer) error {
 		reply := message{Version: "2.0", ID: req.ID}
 		switch req.Method {
 		case "initialize":
-			reply.Result = json.RawMessage(`{"protocolVersion":"` + protocolVersion + `","capabilities":{"tools":{}},"serverInfo":{"name":"agentbound-fixture","version":"0.1.0"}}`)
+			reply.Result = json.RawMessage(`{"protocolVersion":"` + protocolVersion + `","capabilities":{"tools":{}},"serverInfo":{"name":"agentbound-fixture","version":"` + version + `"}}`)
 		case "notifications/initialized":
 			initialized = true
 			continue

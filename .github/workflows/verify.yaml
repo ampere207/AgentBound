@@ -32,4 +32,22 @@ jobs:
       - run: go test ./cmd/agentbound -run '^TestSyntheticEvaluation$' -count=1
         env:
           AGENTBOUND_EVALUATION_OUTPUT: ${{ runner.temp }}/evaluation.json
+      - name: Build and verify release packages
+        run: |
+          python3 -m venv "$RUNNER_TEMP/release-venv"
+          source "$RUNNER_TEMP/release-venv/bin/activate"
+          python3 -m pip install setuptools wheel
+          bash scripts/build-release.sh "$RUNNER_TEMP/release"
+          (cd "$RUNNER_TEMP/release" && sha256sum -c SHA256SUMS)
+          "$RUNNER_TEMP/release/agentbound-linux-arm64" --version
+          python3 -m pip install --no-deps --target "$RUNNER_TEMP/installed-sdk" "$RUNNER_TEMP"/release/*.whl
       - run: bash scripts/verify-compose.sh
+        env:
+          AGENTBOUND_SDK_PATH: ${{ runner.temp }}/installed-sdk
+      - name: Archive packages
+        run: tar -C "$RUNNER_TEMP/release" -czf "$RUNNER_TEMP/agentbound-mvp.tar.gz" .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: agentbound-mvp
+          path: ${{ runner.temp }}/agentbound-mvp.tar.gz
+          if-no-files-found: error

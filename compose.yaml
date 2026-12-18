@@ -9,6 +9,11 @@ services:
       AGENTBOUND_AUDIT_DATABASE_URL: ${AGENTBOUND_AUDIT_DATABASE_URL:-}
     ports:
       - "127.0.0.1:${AGENTBOUND_HOST_PORT:-8080}:8080"
+    healthcheck:
+      test: [CMD, /agentbound, ready]
+      interval: 2s
+      timeout: 3s
+      retries: 15
     read_only: true
     cap_drop:
       - ALL

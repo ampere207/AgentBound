@@ -22,7 +22,7 @@ export AGENTBOUND_SINK_TOKEN="$(openssl rand -hex 32)"
 export AGENTBOUND_AUDIT_DATABASE_URL=""
 export AGENTBOUND_TOOL_PIN=""
 export AGENTBOUND_HOST_PORT=0
-export PYTHONPATH=sdk/python
+export PYTHONPATH="${AGENTBOUND_SDK_PATH:-sdk/python}"
 
 await_gateway() {
   python3 - "$1" <<'PYTHON'
@@ -33,10 +33,9 @@ import urllib.request
 
 for _ in range(30):
     try:
-        with urllib.request.urlopen(sys.argv[1], timeout=1):
-            break
-    except urllib.error.HTTPError:
-        break
+        with urllib.request.urlopen(sys.argv[1] + "/readyz", timeout=2) as response:
+            if response.status == 204:
+                break
     except urllib.error.URLError:
         time.sleep(1)
 else:

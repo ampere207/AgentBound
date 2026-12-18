@@ -185,7 +185,28 @@ func readObject(d *json.Decoder, fields map[string]func() error) error {
 	return err
 }
 
+const version = "0.1.0"
+
+func listenAddress(fallback string) string {
+	if addr := os.Getenv("AGENTBOUND_LISTEN"); addr != "" {
+		return addr
+	}
+	return fallback
+}
+
 func main() {
+	if len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "--version":
+			fmt.Println(version)
+			return
+		case "ready":
+			if err := checkReadiness(listenAddress("127.0.0.1:8080")); err != nil {
+				log.Fatal(err)
+			}
+			return
+		}
+	}
 	if len(os.Args) > 1 && os.Args[1] == "audit" {
 		if auditDSN() == "" {
 			log.Fatal("set AGENTBOUND_AUDIT_DATABASE_URL")
@@ -200,10 +221,7 @@ func main() {
 		if !isHexSize(token, 32) {
 			log.Fatal("set AGENTBOUND_SINK_TOKEN to 32 random bytes in hex")
 		}
-		addr := os.Getenv("AGENTBOUND_LISTEN")
-		if addr == "" {
-			addr = "127.0.0.1:8081"
-		}
+		addr := listenAddress("127.0.0.1:8081")
 		mux := http.NewServeMux()
 		mux.Handle("POST /deliver", &reviewedSink{token: token})
 		srv := &http.Server{Addr: addr, Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second}
@@ -231,16 +249,13 @@ func main() {
 		return
 	}
 	if len(os.Args) != 1 {
-		log.Fatal("usage: agentbound [tool-pin|reviewed-sink]")
+		log.Fatal("usage: agentbound [--version|ready|tool-pin|reviewed-sink|audit]")
 	}
 	executable, err := os.Executable()
 	if err != nil {
 		log.Fatal(err)
 	}
-	addr := os.Getenv("AGENTBOUND_LISTEN")
-	if addr == "" {
-		addr = "127.0.0.1:8080"
-	}
+	addr := listenAddress("127.0.0.1:8080")
 	key, err := hex.DecodeString(os.Getenv("AGENTBOUND_DELEGATION_KEY"))
 	issuer := os.Getenv("AGENTBOUND_ISSUER")
 	if err != nil || len(key) < 32 || strings.TrimSpace(issuer) == "" {
@@ -274,6 +289,14 @@ func main() {
 		}
 	}
 	mux := http.NewServeMux()
+	var checks []func(context.Context) error
+	if approvals != nil {
+		checks = append(checks, approvals.store.db.PingContext)
+	}
+	if audit != nil {
+		checks = append(checks, audit.db.PingContext)
+	}
+	mux.HandleFunc("GET /readyz", readiness(checks...))
 	if approvals != nil {
 		mux.HandleFunc("GET /v1/approvals/{id}", auditReview(audit, approvals))
 		mux.HandleFunc("POST /v1/approvals/{id}", auditReview(audit, approvals))

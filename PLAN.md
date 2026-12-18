@@ -10,7 +10,8 @@ The proposed MVP budget is six to eight weeks at roughly two hours per day. The 
 | Week 4 | Track confidentiality, integrity and provenance across model calls and enforce sink policy | A derived confidential result reaches an authorized internal sink and is denied at the external sink |
 | Week 5 | Add bound approvals, credential brokering and transactional approval consumption | Modified, expired and concurrently replayed approvals cannot authorize a second or different request |
 | Week 6 | Persist redacted audit decisions and outcomes in PostgreSQL, verify a hash chain and export checkpoints | The decision trace reconstructs each request outcome and detects history changes relative to a checkpoint |
-| Weeks 7–8 | Run reproducible evaluation, package with Docker Compose and write integration and operations guides | A clean ARM64 checkout can run the demo and tests with documented results |
+| Week 7 | Run reproducible evaluation and verify the Docker Compose deployment | ARM64 CI runs the demo, SDK smoke test and checkpoint verification after restart |
+| Week 8 | Package the gateway and SDK, and expose gateway readiness | CI verifies artifact checksums and uses the installed wheel against the Compose deployment |
 
 ## After the MVP
 

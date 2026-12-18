@@ -62,6 +62,12 @@ Save checkpoint files outside PostgreSQL in trusted storage. Supply the previous
 
 Run `go test ./...` and `go vet ./...` for local checks, or `bash scripts/verify-compose.sh` for the full isolated deployment smoke check. See the [evaluation results](docs/evaluation.md) and [operations notes](docs/operations.md).
 
+## Build packages
+
+With Go, Python, `setuptools`, and `wheel` installed, run `bash scripts/build-release.sh dist`. This produces Linux ARM64 and AMD64 gateway binaries, the Python SDK wheel, and `SHA256SUMS`. CI uses the installed wheel for the Compose smoke check and uploads the verified packages to the workflow run.
+
+The gateway exposes `GET /readyz` for local readiness checks. It returns HTTP 204 when configured databases are reachable and HTTP 503 when checks fail. Compose uses the same check for the gateway health status.
+
 ## Design
 
 The gateway validates each operation and controls access to downstream credentials. It can allow, deny or pause a request for human approval. Information flow policies limit which destinations may receive derived data, and audit records explain each decision. A planned capability graph will surface risky combinations of authorized tools.
