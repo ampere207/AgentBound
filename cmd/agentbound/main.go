@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -22,17 +24,29 @@ type proposal struct {
 }
 
 type decision struct {
-	Decision string          `json:"decision"`
-	Reason   string          `json:"reason"`
-	Result   json.RawMessage `json:"result,omitempty"`
+	Decision       string          `json:"decision"`
+	Reason         string          `json:"reason"`
+	Result         json.RawMessage `json:"result,omitempty"`
+	PolicyRevision string          `json:"policy_revision,omitempty"`
 }
 
-func invokeTool(execute func(context.Context, proposal) (json.RawMessage, error)) http.HandlerFunc {
+func invokeTool(auth verifier, rules policy, execute func(context.Context, proposal) (json.RawMessage, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		respond := func(status int, d decision) {
 			w.WriteHeader(status)
 			_ = json.NewEncoder(w).Encode(d)
+		}
+		claims, err := auth.authenticate(r, time.Now())
+		if err != nil {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			respond(http.StatusUnauthorized, decision{Decision: "deny", Reason: "invalid_delegation"})
+			return
+		}
+		sessions := r.Header.Values("X-AgentBound-Session")
+		if len(sessions) != 1 || strings.TrimSpace(sessions[0]) == "" {
+			respond(http.StatusBadRequest, decision{Decision: "deny", Reason: "invalid_session"})
+			return
 		}
 		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || mediaType != "application/json" {
@@ -45,18 +59,25 @@ func invokeTool(execute func(context.Context, proposal) (json.RawMessage, error)
 			respond(http.StatusBadRequest, decision{Decision: "deny", Reason: "invalid_request"})
 			return
 		}
-		if p.Tool != "fixture_read" || p.Arguments.Resource != "public/welcome" {
-			respond(http.StatusForbidden, decision{Decision: "deny", Reason: "outside_fixture_policy"})
-			return
-		}
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
-		result, err := execute(ctx, p)
+		evaluated, err := rules.evaluate(ctx, claims, sessions[0], p)
 		if err != nil {
-			respond(http.StatusBadGateway, decision{Decision: "allow", Reason: "execution_failed"})
+			respond(http.StatusServiceUnavailable, decision{Decision: "deny", Reason: "policy_unavailable", PolicyRevision: policyRevision})
 			return
 		}
-		respond(http.StatusOK, decision{Decision: "allow", Reason: "fixture_policy", Result: result})
+		if evaluated.Decision != "allow" {
+			respond(http.StatusForbidden, evaluated)
+			return
+		}
+		result, err := execute(ctx, p)
+		if err != nil {
+			evaluated.Reason = "execution_failed"
+			respond(http.StatusBadGateway, evaluated)
+			return
+		}
+		evaluated.Result = result
+		respond(http.StatusOK, evaluated)
 	}
 }
 
@@ -120,8 +141,18 @@ func main() {
 	if addr == "" {
 		addr = "127.0.0.1:8080"
 	}
+	key, err := hex.DecodeString(os.Getenv("AGENTBOUND_DELEGATION_KEY"))
+	issuer := os.Getenv("AGENTBOUND_ISSUER")
+	if err != nil || len(key) < 32 || strings.TrimSpace(issuer) == "" {
+		log.Fatal("set AGENTBOUND_ISSUER and AGENTBOUND_DELEGATION_KEY (at least 32 random bytes in hex)")
+	}
+	rules, err := newPolicy(context.Background())
+	if err != nil {
+		log.Fatal(err)
+	}
+	auth := verifier{issuer: issuer, key: key}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/invoke", invokeTool(func(ctx context.Context, p proposal) (json.RawMessage, error) {
+	mux.HandleFunc("POST /v1/invoke", invokeTool(auth, rules, func(ctx context.Context, p proposal) (json.RawMessage, error) {
 		return executeFixture(ctx, executable, p)
 	}))
 	srv := &http.Server{Addr: addr, Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 8 * time.Second, IdleTimeout: 30 * time.Second}

@@ -1,0 +1,95 @@
+package main
+
+import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+const audience = "agentbound-gateway"
+
+type capability struct {
+	Tool     string `json:"tool"`
+	Resource string `json:"resource"`
+}
+
+type delegation struct {
+	Issuer    string       `json:"iss"`
+	Audience  string       `json:"aud"`
+	Agent     string       `json:"sub"`
+	User      string       `json:"user"`
+	Session   string       `json:"sid"`
+	ExpiresAt int64        `json:"exp"`
+	NotBefore int64        `json:"nbf"`
+	Scopes    []capability `json:"scopes"`
+}
+
+type verifier struct {
+	issuer string
+	key    []byte
+}
+
+var errDelegation = errors.New("invalid delegation")
+
+func (v verifier) authenticate(r *http.Request, now time.Time) (delegation, error) {
+	var claims delegation
+	headers := r.Header.Values("Authorization")
+	if len(headers) != 1 {
+		return claims, errDelegation
+	}
+	scheme, token, ok := strings.Cut(headers[0], " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") || len(token) > 8192 {
+		return claims, errDelegation
+	}
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return claims, errDelegation
+	}
+	decode := base64.RawURLEncoding.Strict().DecodeString
+	signature, err := decode(parts[2])
+	if err != nil {
+		return claims, errDelegation
+	}
+	mac := hmac.New(sha256.New, v.key)
+	_, _ = mac.Write([]byte(parts[0] + "." + parts[1]))
+	if !hmac.Equal(signature, mac.Sum(nil)) {
+		return claims, errDelegation
+	}
+
+	header, err := decode(parts[0])
+	if err != nil {
+		return claims, errDelegation
+	}
+	var algorithm, tokenType string
+	decoder := json.NewDecoder(bytes.NewReader(header))
+	if err := readObject(decoder, map[string]func() error{
+		"alg": func() error { return decoder.Decode(&algorithm) },
+		"typ": func() error { return decoder.Decode(&tokenType) },
+	}); err != nil {
+		return claims, errDelegation
+	}
+	if _, err := decoder.Token(); err != io.EOF ||
+		algorithm != "HS256" || tokenType != "agentbound-delegation+jwt" {
+		return claims, errDelegation
+	}
+
+	payload, err := decode(parts[1])
+	if err != nil || json.Unmarshal(payload, &claims) != nil {
+		return delegation{}, errDelegation
+	}
+	ts := now.Unix()
+	if len(v.key) < 32 || v.issuer == "" || claims.Issuer != v.issuer ||
+		claims.Audience != audience || strings.TrimSpace(claims.Agent) == "" ||
+		strings.TrimSpace(claims.User) == "" || strings.TrimSpace(claims.Session) == "" ||
+		claims.ExpiresAt <= ts || claims.NotBefore > ts {
+		return delegation{}, errDelegation
+	}
+	return claims, nil
+}

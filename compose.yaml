@@ -3,6 +3,8 @@ services:
     build: .
     environment:
       AGENTBOUND_LISTEN: 0.0.0.0:8080
+      AGENTBOUND_ISSUER: ${AGENTBOUND_ISSUER:?set AGENTBOUND_ISSUER}
+      AGENTBOUND_DELEGATION_KEY: ${AGENTBOUND_DELEGATION_KEY:?set AGENTBOUND_DELEGATION_KEY}
     ports:
       - "127.0.0.1:8080:8080"
     read_only: true

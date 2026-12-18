@@ -3,12 +3,16 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestMain(m *testing.M) {
@@ -21,37 +25,90 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+func signDelegation(t *testing.T, claims delegation, key []byte) string {
+	t.Helper()
+	payload, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encode := base64.RawURLEncoding.EncodeToString
+	unsigned := encode([]byte(`{"alg":"HS256","typ":"agentbound-delegation+jwt"}`)) + "." + encode(payload)
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte(unsigned))
+	return unsigned + "." + encode(mac.Sum(nil))
+}
+
 func TestInvocation(t *testing.T) {
 	binary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
+	rules, err := newPolicy(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := bytes.Repeat([]byte{7}, 32)
+	otherKey := bytes.Repeat([]byte{1}, 32)
+	auth := verifier{issuer: "test-issuer", key: key}
+	now := time.Now()
+	valid := delegation{
+		Issuer: auth.issuer, Audience: audience, Agent: "agent", User: "user", Session: "session",
+		ExpiresAt: now.Add(time.Minute).Unix(),
+		Scopes:    []capability{{Tool: "fixture_read", Resource: "public/welcome"}},
+	}
+	expired, wrongAudience, wrongIssuer, missingUser, noScope, broadScope := valid, valid, valid, valid, valid, valid
+	expired.ExpiresAt = now.Unix()
+	wrongAudience.Audience = "other"
+	wrongIssuer.Issuer = "other"
+	missingUser.User = ""
+	noScope.Scopes = nil
+	broadScope.Scopes = []capability{{Tool: "fixture_read", Resource: "private/welcome"}}
 	dispatches := 0
-	h := invokeTool(func(ctx context.Context, p proposal) (json.RawMessage, error) {
+	h := invokeTool(auth, rules, func(ctx context.Context, p proposal) (json.RawMessage, error) {
 		dispatches++
 		return executeFixture(ctx, binary, p)
 	})
 	const allowed = `{"tool":"fixture_read","arguments":{"resource":"public/welcome"}}`
+	private := strings.Replace(allowed, "public/welcome", "private/welcome", 1)
+	token := signDelegation(t, valid, key)
 	for _, tc := range []struct {
-		name, body    string
-		status, calls int
+		name, body, token, session, reason string
+		status                             int
 	}{
-		{"unknown tool", strings.Replace(allowed, "fixture_read", "other", 1), 403, 0},
-		{"restricted resource", strings.Replace(allowed, "public/welcome", "private/welcome", 1), 403, 0},
-		{"duplicate resource", `{"tool":"fixture_read","arguments":{"resource":"private/welcome","resource":"public/welcome"}}`, 400, 0},
-		{"trailing input", allowed + " {}", 400, 0},
-		{"allowed", allowed, 200, 1},
+		{"missing token", allowed, "", valid.Session, "invalid_delegation", 401},
+		{"wrong signer", allowed, signDelegation(t, valid, otherKey), valid.Session, "invalid_delegation", 401},
+		{"wrong audience", allowed, signDelegation(t, wrongAudience, key), valid.Session, "invalid_delegation", 401},
+		{"wrong issuer", allowed, signDelegation(t, wrongIssuer, key), valid.Session, "invalid_delegation", 401},
+		{"expired", allowed, signDelegation(t, expired, key), valid.Session, "invalid_delegation", 401},
+		{"missing user", allowed, signDelegation(t, missingUser, key), valid.Session, "invalid_delegation", 401},
+		{"cross session", allowed, token, "other", "session_mismatch", 403},
+		{"missing scope", allowed, signDelegation(t, noScope, key), valid.Session, "outside_delegated_scope", 403},
+		{"unauthorized argument", private, token, valid.Session, "outside_delegated_scope", 403},
+		{"scoped but forbidden", private, signDelegation(t, broadScope, key), valid.Session, "outside_fixture_policy", 403},
+		{"duplicate resource", `{"tool":"fixture_read","arguments":{"resource":"private/welcome","resource":"public/welcome"}}`, token, valid.Session, "invalid_request", 400},
+		{"trailing input", allowed + " {}", token, valid.Session, "invalid_request", 400},
+		{"allowed", allowed, token, valid.Session, "fixture_policy", 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			before := dispatches
 			req := httptest.NewRequest(http.MethodPost, "/v1/invoke", strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-AgentBound-Session", tc.session)
+			if tc.token != "" {
+				req.Header.Set("Authorization", "Bearer "+tc.token)
+			}
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, req)
-			if w.Code != tc.status || dispatches != tc.calls {
-				t.Fatalf("status=%d dispatches=%d body=%s", w.Code, dispatches, w.Body)
+			var got decision
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != tc.status || got.Reason != tc.reason {
+				t.Fatalf("status=%d body=%s", w.Code, w.Body)
 			}
-			if tc.status == 200 && !bytes.Contains(w.Body.Bytes(), []byte(`"invocations":1`)) {
-				t.Fatalf("missing fixture result: %s", w.Body)
+			if tc.status == 200 {
+				if dispatches != before+1 || !bytes.Contains(got.Result, []byte(`"invocations":1`)) {
+					t.Fatalf("missing fixture invocation: %s", w.Body)
+				}
+			} else if dispatches != before {
+				t.Fatal("denied request dispatched")
 			}
 		})
 	}

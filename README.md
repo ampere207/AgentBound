@@ -4,15 +4,19 @@ AgentBound is a proposed zero-trust security runtime for AI agents. It mediates 
 
 ## Project status
 
-Phase 1 provides a local Go gateway, a synthetic MCP fixture over stdio, and a Python smoke client. The fixture has no network listener. The local demo uses a fixed allowlist and assumes a trusted caller. Agent authentication and Rego arrive in Phase 2.
+Phase 2 authenticates signed agent delegations and evaluates scoped tool calls with embedded OPA/Rego. The synthetic MCP fixture runs over stdio without a network listener.
 
 ```sh
-go run ./cmd/agentbound
+export AGENTBOUND_ISSUER=agentbound-local
+export AGENTBOUND_DELEGATION_KEY="$(openssl rand -hex 32)"
+docker compose up --build -d
+python3 scripts/smoke.py
+docker compose down
 ```
 
-In another terminal, run `python3 scripts/smoke.py`. Run `go test ./...` for the dispatch regression check. To run the gateway in a separate container, use `docker compose up --build` in place of the Go command.
+With the same environment, `go run ./cmd/agentbound` runs the gateway locally. Run `go test ./...` to verify authorization and dispatch.
 
-The local endpoint is `POST /v1/invoke` with JSON fields `tool` and `arguments.resource`. Phase 1 allows only `fixture_read` on `public/welcome`. The downstream MCP version is pinned to `2025-11-25`.
+Send `POST /v1/invoke` with a bearer token, `X-AgentBound-Session`, and JSON fields `tool` and `arguments.resource`. The gateway requires an HS256 token with type `agentbound-delegation+jwt`, the configured issuer, audience `agentbound-gateway`, expiry, agent subject, delegated user, session ID, and exact tool/resource scopes. The request session must match the signed session. The embedded policy permits only `fixture_read` on `public/welcome`. The smoke script acts as both issuer and client for local testing. In a deployment, only the trusted issuer and gateway receive the signing key, and the agent receives its scoped token.
 
 ## Design
 
