@@ -44,6 +44,20 @@ A scoped `flow_deliver` call to `sink/reviewed` returns an approval ID. A review
 
 Set `AGENTBOUND_TEST_APPROVAL_DATABASE_URL` to a disposable PostgreSQL database to include the expiry and concurrent replay check in `go test ./...`.
 
+## Audit trail
+
+The approvals deployment enables PostgreSQL auditing. To use a separate database or enable auditing without approvals, set `AGENTBOUND_AUDIT_DATABASE_URL`. The gateway returns `X-AgentBound-Request-ID` on audited responses. The ledger records decisions, attempted operations, and outcomes, with keyed fingerprints for arguments, artifacts, and approval IDs. It excludes raw tool inputs and results and credentials.
+
+Use the audit CLI from a trusted operator environment with database access.
+
+```sh
+go run ./cmd/agentbound audit trace "$request_id"
+go run ./cmd/agentbound audit checkpoint > checkpoint.json
+go run ./cmd/agentbound audit verify checkpoint.json
+```
+
+Save checkpoint files outside PostgreSQL in trusted storage. Supply the previous checkpoint to `audit checkpoint previous.json` when exporting a successor. Verification detects changes up to the anchored event. Activity after that event needs a later trusted checkpoint for the same protection. If an attempt cannot be recorded, dispatch is blocked. An outcome write failure can occur after execution, so reconcile the request ID before retrying a side effect.
+
 ## Design
 
 The gateway validates each operation and controls access to downstream credentials. It can allow, deny or pause a request for human approval. Information flow policies limit which destinations may receive derived data, and audit records explain each decision. A planned capability graph will surface risky combinations of authorized tools.

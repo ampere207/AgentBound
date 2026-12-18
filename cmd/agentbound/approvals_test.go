@@ -64,7 +64,7 @@ func TestApprovalLifecycle(t *testing.T) {
 	})
 	reviewer := strings.Repeat("cd", 32)
 	service := &approvalService{store: store, reviewer: reviewer, flows: flows, broker: broker}
-	gateway := invokeTool(auth, rules, service, func(context.Context, delegation, proposal) (json.RawMessage, error) {
+	gateway := invokeTool(auth, rules, service, nil, "", func(context.Context, delegation, proposal) (json.RawMessage, error) {
 		return nil, fmt.Errorf("ordinary dispatch used for reviewed operation")
 	})
 	artifact := func() string {

@@ -33,19 +33,34 @@ type decision struct {
 	ApprovalID     string          `json:"approval_id,omitempty"`
 }
 
-func invokeTool(auth verifier, rules policy, approvals *approvalService, execute func(context.Context, delegation, proposal) (json.RawMessage, error)) http.HandlerFunc {
+func invokeTool(auth verifier, rules policy, approvals *approvalService, audit *auditStore, pin string, execute func(context.Context, delegation, proposal) (json.RawMessage, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		respond := func(status int, d decision) {
+		a, auditErr := startAudit(audit, w, "invoke")
+		write := func(status int, d decision) {
 			w.WriteHeader(status)
 			_ = json.NewEncoder(w).Encode(d)
+		}
+		if auditErr != nil {
+			write(http.StatusServiceUnavailable, decision{Decision: "deny", Reason: "audit_unavailable"})
+			return
+		}
+		respond := func(status int, d decision) {
+			if !a.record(r.Context(), "outcome", status, d) {
+				write(http.StatusServiceUnavailable, decision{Decision: "deny", Reason: "audit_outcome_unavailable"})
+				return
+			}
+			write(status, d)
 		}
 		claims, err := auth.authenticate(r, time.Now())
 		if err != nil {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			respond(http.StatusUnauthorized, decision{Decision: "deny", Reason: "invalid_delegation"})
 			return
+		}
+		if a != nil {
+			a.event.Issuer, a.event.Agent, a.event.User, a.event.Session = claims.Issuer, claims.Agent, claims.User, claims.Session
 		}
 		sessions := r.Header.Values("X-AgentBound-Session")
 		if len(sessions) != 1 || strings.TrimSpace(sessions[0]) == "" {
@@ -63,6 +78,8 @@ func invokeTool(auth verifier, rules policy, approvals *approvalService, execute
 			respond(http.StatusBadRequest, decision{Decision: "deny", Reason: "invalid_request"})
 			return
 		}
+		approvalIDs := r.Header.Values("X-AgentBound-Approval")
+		a.bind(claims, p, pin, approvalIDs)
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
 		evaluated, err := rules.evaluate(ctx, claims, sessions[0], p)
@@ -70,8 +87,17 @@ func invokeTool(auth verifier, rules policy, approvals *approvalService, execute
 			respond(http.StatusServiceUnavailable, decision{Decision: "deny", Reason: "policy_unavailable", PolicyRevision: policyRevision})
 			return
 		}
-		approvalIDs := r.Header.Values("X-AgentBound-Approval")
+		attempt := func() bool {
+			if !a.record(r.Context(), "attempt", 0, evaluated) {
+				write(http.StatusServiceUnavailable, decision{Decision: "deny", Reason: "audit_unavailable"})
+				return false
+			}
+			return true
+		}
 		if evaluated.Decision == "require_approval" {
+			if !attempt() {
+				return
+			}
 			status, outcome := approvals.invoke(ctx, claims, p, approvalIDs, evaluated)
 			respond(status, outcome)
 			return
@@ -82,6 +108,9 @@ func invokeTool(auth verifier, rules policy, approvals *approvalService, execute
 		}
 		if len(approvalIDs) != 0 {
 			respond(http.StatusBadRequest, decision{Decision: "deny", Reason: "approval_not_applicable", PolicyRevision: evaluated.PolicyRevision})
+			return
+		}
+		if !attempt() {
 			return
 		}
 		result, err := execute(ctx, claims, p)
@@ -157,6 +186,15 @@ func readObject(d *json.Decoder, fields map[string]func() error) error {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "audit" {
+		if auditDSN() == "" {
+			log.Fatal("set AGENTBOUND_AUDIT_DATABASE_URL")
+		}
+		if err := runAuditCommand(os.Args[2:], os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "reviewed-sink" {
 		token := os.Getenv("AGENTBOUND_SINK_TOKEN")
 		if !isHexSize(token, 32) {
@@ -222,12 +260,25 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	var audit *auditStore
+	if dsn := auditDSN(); dsn != "" {
+		audit, err = openAudit(dsn, key)
+		if err != nil {
+			log.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err = audit.init(ctx)
+		cancel()
+		if err != nil {
+			log.Fatal("could not initialize audit database")
+		}
+	}
 	mux := http.NewServeMux()
 	if approvals != nil {
-		mux.HandleFunc("GET /v1/approvals/{id}", approvals.review)
-		mux.HandleFunc("POST /v1/approvals/{id}", approvals.review)
+		mux.HandleFunc("GET /v1/approvals/{id}", auditReview(audit, approvals))
+		mux.HandleFunc("POST /v1/approvals/{id}", auditReview(audit, approvals))
 	}
-	mux.HandleFunc("POST /v1/invoke", invokeTool(auth, rules, approvals, func(ctx context.Context, claims delegation, p proposal) (json.RawMessage, error) {
+	mux.HandleFunc("POST /v1/invoke", invokeTool(auth, rules, approvals, audit, registry.pin, func(ctx context.Context, claims delegation, p proposal) (json.RawMessage, error) {
 		if p.Tool != "fixture_read" {
 			return flows.execute(ctx, claims, p)
 		}
