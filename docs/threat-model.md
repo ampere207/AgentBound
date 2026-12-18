@@ -1,0 +1,16 @@
+# Threat model
+
+AgentBound assumes that the model, agent proposals, external documents and MCP tool responses may carry hostile instructions. It protects scoped credentials, confidential data, consequential tool actions and evidence of enforcement. The trusted boundary includes the gateway, policy administration, identity issuer, credential broker, trusted provenance collector and deployment isolation.
+
+| Invariant | Verification |
+| --- | --- |
+| Every supported action is mediated | Verify that the agent cannot directly reach the synthetic downstream service or obtain its credentials |
+| Authorization is explicit | Reject unmatched policy, invalid identity, missing provenance, unknown tools and malformed requests with zero downstream calls |
+| Derived data inherits restrictions | Verify that summarization does not lower confidentiality and that untrusted input cannot authorize a privileged action |
+| Approvals apply to one exact action | Reject changed arguments, stale revisions, cross-session reuse and concurrent replay |
+| Tool changes require review | Suspend execution when a pinned tool definition changes |
+| Security decisions are reconstructable | Record identity, request digest, tool and policy revisions, provenance references, decision and outcome without raw confidential payloads |
+
+The guarantees apply to mediated actions in the configured environment. Sending model context to a hosted provider is itself a data transfer and requires an authorized destination. With opaque inference, provenance is conservative and may block legitimate actions. Declassification requires an explicit trusted policy path.
+
+The initial scope excludes model weight poisoning, adversarial training, hallucinations, harmful text generation, compromised gateway administrators and covert channels outside mediated operations.
