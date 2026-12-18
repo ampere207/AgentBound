@@ -80,6 +80,18 @@ Run the command once Neo4j is ready. It projects an operator-supplied profile th
 
 The analysis uses configured fixture capabilities and does not invoke tools or alter gateway authorization. Snapshots contain capability metadata only. Set `AGENTBOUND_NEO4J_URL` to use a different Neo4j endpoint.
 
+## Dashboard
+
+```sh
+cd dashboard
+npm ci
+npm run dev
+```
+
+Open the local URL and select **Import evidence**. The dashboard reads a graph report from `agentbound graph profile.json`, a JSONL trace from `agentbound audit trace REQUEST_ID`, or a saved approval JSON from the reviewer endpoint. Imports stay in the browser tab. Approval records show the state at export time and the dashboard requires no gateway credentials.
+
+Run `npm test` and `npm run build` from `dashboard/` to verify the parser and build the static site. To exercise the deployed UI, install Chromium with `npx playwright install chromium` and run `npm run test:browser` against the built export.
+
 ## Design
 
 The gateway validates each operation and controls access to downstream credentials. It can allow, deny or pause a request for human approval. Information flow policies limit which destinations may receive derived data, and audit records explain each decision. The capability graph surfaces risky combinations of authorized tools.
