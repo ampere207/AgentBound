@@ -1,0 +1,137 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os/exec"
+	"time"
+)
+
+const protocolVersion = "2025-11-25"
+
+type message struct {
+	Version string          `json:"jsonrpc"`
+	ID      int             `json:"id,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Params  any             `json:"params,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+func executeFixture(ctx context.Context, executable string, p proposal) (json.RawMessage, error) {
+	cmd := exec.CommandContext(ctx, executable, "fixture")
+	cmd.Env = []string{}
+	cmd.WaitDelay = time.Second
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	defer input.Close()
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	defer output.Close()
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
+
+	out := json.NewEncoder(input)
+	in := bufio.NewScanner(output)
+	call := func(id int, method string, params any) (json.RawMessage, error) {
+		if err := out.Encode(message{Version: "2.0", ID: id, Method: method, Params: params}); err != nil {
+			return nil, err
+		}
+		var reply message
+		if !in.Scan() || json.Unmarshal(in.Bytes(), &reply) != nil ||
+			reply.Version != "2.0" || reply.ID != id || reply.Method != "" || reply.Error != nil || len(reply.Result) == 0 {
+			return nil, errors.New("invalid fixture response")
+		}
+		return reply.Result, nil
+	}
+	init, err := call(1, "initialize", map[string]any{
+		"protocolVersion": protocolVersion, "capabilities": map[string]any{},
+		"clientInfo": map[string]string{"name": "AgentBound", "version": "0.1.0"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var negotiated struct {
+		ProtocolVersion string `json:"protocolVersion"`
+	}
+	if json.Unmarshal(init, &negotiated) != nil || negotiated.ProtocolVersion != protocolVersion {
+		return nil, errors.New("unsupported fixture protocol")
+	}
+	if err := out.Encode(message{Version: "2.0", Method: "notifications/initialized"}); err != nil {
+		return nil, err
+	}
+	return call(2, "tools/call", map[string]any{"name": p.Tool, "arguments": p.Arguments})
+}
+
+func serveFixture(reader io.Reader, writer io.Writer) error {
+	in, out := bufio.NewScanner(reader), json.NewEncoder(writer)
+	initialized := false
+	invocations := 0
+	for in.Scan() {
+		var req struct {
+			Version string          `json:"jsonrpc"`
+			ID      int             `json:"id"`
+			Method  string          `json:"method"`
+			Params  json.RawMessage `json:"params"`
+		}
+		if err := json.Unmarshal(in.Bytes(), &req); err != nil {
+			return err
+		}
+		if req.Version != "2.0" {
+			return errors.New("unsupported JSON-RPC version")
+		}
+		reply := message{Version: "2.0", ID: req.ID}
+		switch req.Method {
+		case "initialize":
+			reply.Result = json.RawMessage(`{"protocolVersion":"` + protocolVersion + `","capabilities":{"tools":{}},"serverInfo":{"name":"agentbound-fixture","version":"0.1.0"}}`)
+		case "notifications/initialized":
+			initialized = true
+			continue
+		case "tools/list":
+			reply.Result = json.RawMessage(`{"tools":[{"name":"fixture_read","inputSchema":{"type":"object","properties":{"resource":{"type":"string"}},"required":["resource"],"additionalProperties":false}}]}`)
+		case "tools/call":
+			var params struct {
+				Name      string    `json:"name"`
+				Arguments arguments `json:"arguments"`
+			}
+			if !initialized || json.Unmarshal(req.Params, &params) != nil || params.Name != "fixture_read" {
+				reply.Error = &rpcError{Code: -32602, Message: "invalid tool call"}
+				break
+			}
+			invocations++
+			result, err := json.Marshal(map[string]any{
+				"content":           []map[string]string{{"type": "text", "text": "Synthetic fixture result"}},
+				"structuredContent": map[string]int{"invocations": invocations},
+			})
+			if err != nil {
+				return err
+			}
+			reply.Result = result
+		default:
+			reply.Error = &rpcError{Code: -32601, Message: "unknown method"}
+		}
+		if req.ID != 0 {
+			if err := out.Encode(reply); err != nil {
+				return err
+			}
+		}
+	}
+	return in.Err()
+}

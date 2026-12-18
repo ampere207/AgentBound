@@ -1,0 +1,10 @@
+FROM golang:1.27.4 AS build
+WORKDIR /src
+COPY go.mod ./
+COPY cmd ./cmd
+RUN CGO_ENABLED=0 go build -trimpath -o /agentbound ./cmd/agentbound
+
+FROM scratch
+COPY --from=build /agentbound /agentbound
+USER 65532:65532
+ENTRYPOINT ["/agentbound"]
