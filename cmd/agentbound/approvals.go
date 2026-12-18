@@ -1,0 +1,253 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+)
+
+const approvalLifetime = 2 * time.Minute
+
+type approvalBinding struct {
+	Issuer         string   `json:"issuer"`
+	Agent          string   `json:"agent"`
+	User           string   `json:"user"`
+	Session        string   `json:"session"`
+	Proposal       proposal `json:"proposal"`
+	Destination    string   `json:"destination"`
+	ToolRevision   string   `json:"tool_revision"`
+	PolicyRevision string   `json:"policy_revision"`
+}
+
+type approvalStore struct{ db *sql.DB }
+
+type approvalRecord struct {
+	ID        string          `json:"id"`
+	Digest    string          `json:"digest"`
+	Request   json.RawMessage `json:"request"`
+	State     string          `json:"state"`
+	ExpiresAt time.Time       `json:"expires_at"`
+}
+
+func (s approvalStore) init(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS agentbound_approvals (
+		id text PRIMARY KEY,
+		digest text NOT NULL,
+		request jsonb NOT NULL,
+		state text NOT NULL CHECK (state IN ('pending', 'approved', 'consumed')),
+		expires_at timestamptz NOT NULL
+	)`)
+	return err
+}
+
+func (s approvalStore) create(ctx context.Context, digest string, request []byte, expires time.Time) (string, error) {
+	var key [16]byte
+	if _, err := rand.Read(key[:]); err != nil {
+		return "", err
+	}
+	id := hex.EncodeToString(key[:])
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO agentbound_approvals (id, digest, request, state, expires_at)
+		VALUES ($1, $2, $3, 'pending', $4)`, id, digest, json.RawMessage(request), expires)
+	return id, err
+}
+
+func (s approvalStore) get(ctx context.Context, id string) (approvalRecord, error) {
+	r := approvalRecord{ID: id}
+	err := s.db.QueryRowContext(ctx, `
+		SELECT digest, request, state, expires_at FROM agentbound_approvals
+		WHERE id = $1 AND expires_at > clock_timestamp()`, id).
+		Scan(&r.Digest, &r.Request, &r.State, &r.ExpiresAt)
+	return r, err
+}
+
+func (s approvalStore) transition(ctx context.Context, id, digest, from, to string) (bool, error) {
+	result, err := s.db.ExecContext(ctx, `
+		UPDATE agentbound_approvals SET state = $1
+		WHERE id = $2 AND digest = $3 AND state = $4 AND expires_at > clock_timestamp()`,
+		to, id, digest, from)
+	if err != nil {
+		return false, err
+	}
+	changed, err := result.RowsAffected()
+	return changed == 1, err
+}
+
+type approvalService struct {
+	store    approvalStore
+	reviewer string
+	flows    *flowRuntime
+	broker   *credentialBroker
+}
+
+func (s *approvalService) review(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if !matchesBearer(r, s.reviewer) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(map[string]string{"reason": "invalid_reviewer"})
+		return
+	}
+	id := r.PathValue("id")
+	if !isHexSize(id, 16) {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	if r.Method == http.MethodGet {
+		record, err := s.store.get(ctx, id)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			w.WriteHeader(http.StatusNotFound)
+		case err != nil:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			_ = json.NewEncoder(w).Encode(record)
+		}
+		return
+	}
+	matches := r.Header.Values("If-Match")
+	if len(matches) != 1 || len(matches[0]) != 66 || matches[0][0] != '"' ||
+		matches[0][65] != '"' || !isHexSize(matches[0][1:65], sha256.Size) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	ok, err := s.store.transition(ctx, id, matches[0][1:65], "pending", "approved")
+	switch {
+	case err != nil:
+		w.WriteHeader(http.StatusServiceUnavailable)
+	case !ok:
+		w.WriteHeader(http.StatusPreconditionFailed)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func (s *approvalService) invoke(ctx context.Context, claims delegation, p proposal, ids []string, d decision) (int, decision) {
+	deny := func(status int, reason string) (int, decision) {
+		d.Decision, d.Reason = "deny", reason
+		return status, d
+	}
+	if s == nil {
+		return deny(http.StatusServiceUnavailable, "approvals_unavailable")
+	}
+	if p.Tool != "flow_deliver" || p.Arguments.Resource != "sink/reviewed" {
+		return deny(http.StatusForbidden, "approval_not_applicable")
+	}
+	if len(ids) > 1 || (len(ids) == 1 && !isHexSize(ids[0], 16)) {
+		return deny(http.StatusBadRequest, "invalid_approval_id")
+	}
+	data, err := s.flows.prepareDelivery(claims, p.Arguments)
+	if err != nil {
+		var reason *flowDenial
+		if errors.As(err, &reason) {
+			return deny(reason.status, reason.reason)
+		}
+		return deny(http.StatusServiceUnavailable, "delivery_unavailable")
+	}
+	binding := approvalBinding{
+		Issuer: claims.Issuer, Agent: claims.Agent, User: claims.User, Session: claims.Session,
+		Proposal: p, Destination: s.broker.destination, ToolRevision: reviewedSinkRevision,
+		PolicyRevision: d.PolicyRevision,
+	}
+	request, err := json.Marshal(binding)
+	if err != nil {
+		return deny(http.StatusServiceUnavailable, "approvals_unavailable")
+	}
+	hash := sha256.Sum256(request)
+	digest := hex.EncodeToString(hash[:])
+	if len(ids) == 0 {
+		expires := minTime(data.expires, minTime(time.Now().Add(approvalLifetime), time.Unix(claims.ExpiresAt, 0)))
+		id, err := s.store.create(ctx, digest, request, expires)
+		if err != nil {
+			return deny(http.StatusServiceUnavailable, "approvals_unavailable")
+		}
+		d.ApprovalID = id
+		return http.StatusAccepted, d
+	}
+	ok, err := s.store.transition(ctx, ids[0], digest, "approved", "consumed")
+	if err != nil {
+		return deny(http.StatusServiceUnavailable, "approvals_unavailable")
+	}
+	if !ok {
+		return deny(http.StatusForbidden, "approval_invalid")
+	}
+
+	result, err := s.broker.deliver(ctx, data.text)
+	if err != nil {
+		return deny(http.StatusBadGateway, "execution_failed")
+	}
+	d.Decision, d.Reason, d.Result = "allow", "approved", result
+	return http.StatusOK, d
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+func isHexSize(s string, size int) bool {
+	if len(s) != 2*size {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+func matchesBearer(r *http.Request, secret string) bool {
+	headers := r.Header.Values("Authorization")
+	if len(headers) != 1 {
+		return false
+	}
+	scheme, candidate, ok := strings.Cut(headers[0], " ")
+	// Both digests have fixed length irrespective of the provided token length.
+	want, got := sha256.Sum256([]byte(secret)), sha256.Sum256([]byte(candidate))
+	return ok && strings.EqualFold(scheme, "Bearer") && subtle.ConstantTimeCompare(want[:], got[:]) == 1
+}
+
+func configureApprovals(flows *flowRuntime) (*approvalService, error) {
+	dsn := os.Getenv("AGENTBOUND_APPROVAL_DATABASE_URL")
+	reviewer := os.Getenv("AGENTBOUND_REVIEWER_TOKEN")
+	destination := os.Getenv("AGENTBOUND_REVIEWED_SINK_URL")
+	token := os.Getenv("AGENTBOUND_SINK_TOKEN")
+	if dsn == "" && reviewer == "" && destination == "" && token == "" {
+		return nil, nil
+	}
+	signingKey := os.Getenv("AGENTBOUND_DELEGATION_KEY")
+	if dsn == "" || !isHexSize(reviewer, 32) || strings.EqualFold(reviewer, token) ||
+		strings.EqualFold(reviewer, signingKey) || strings.EqualFold(token, signingKey) {
+		return nil, errors.New("set the approval database URL and distinct reviewer, signing and sink credentials")
+	}
+	broker, err := newCredentialBroker(destination, token)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return nil, errors.New("invalid approval database configuration")
+	}
+	db.SetMaxOpenConns(8)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	store := approvalStore{db: db}
+	if err := store.init(ctx); err != nil {
+		_ = db.Close()
+		return nil, errors.New("could not initialize approval database")
+	}
+	return &approvalService{store: store, reviewer: reviewer, flows: flows, broker: broker}, nil
+}

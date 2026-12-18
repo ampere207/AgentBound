@@ -7,8 +7,9 @@ import json
 import os
 import sys
 import time
+import urllib.request
 
-from agentbound import AgentBoundClient, InvocationError
+from agentbound import AgentBoundClient, ApprovalRequired, InvocationError
 
 
 def demo_token():
@@ -32,6 +33,7 @@ def demo_token():
                 ("flow_model", "model/local"),
                 ("flow_deliver", "sink/internal"),
                 ("flow_deliver", "sink/external"),
+                ("flow_deliver", "sink/reviewed"),
             )
         ],
     }
@@ -39,6 +41,39 @@ def demo_token():
     key = bytes.fromhex(os.environ["AGENTBOUND_DELEGATION_KEY"])
     signature = hmac.digest(key, unsigned, hashlib.sha256)
     return (unsigned + b"." + encode(signature)).decode()
+
+
+def verify_approval(url, client, artifact, reviewer):
+    args = {"resource": "sink/reviewed", "inputs": [artifact]}
+    try:
+        client.invoke("flow_deliver", args)
+    except ApprovalRequired as pending:
+        approval_id = pending.approval_id
+    else:
+        raise RuntimeError("Expected a human approval request")
+    endpoint = f"{url.rstrip('/')}/v1/approvals/{approval_id}"
+    headers = {"Authorization": f"Bearer {reviewer}"}
+    request = urllib.request.Request(endpoint, headers=headers)
+    with urllib.request.urlopen(request, timeout=5) as response:
+        record = json.load(response)
+    if record["request"]["proposal"]["arguments"] != args:
+        raise RuntimeError("Review details do not match the original request")
+    headers["If-Match"] = '"' + record["digest"] + '"'
+    request = urllib.request.Request(endpoint, method="POST", headers=headers)
+    with urllib.request.urlopen(request, timeout=5) as response:
+        if response.status != 204:
+            raise RuntimeError("Reviewer approval failed")
+    receipt = client.invoke("flow_deliver", args, approval_id=approval_id)
+    if receipt["delivered_to"] != "sink/reviewed":
+        raise RuntimeError("Expected a reviewed delivery receipt")
+    try:
+        client.invoke("flow_deliver", args, approval_id=approval_id)
+    except InvocationError as error:
+        if (error.status, error.reason) != (403, "approval_invalid"):
+            raise
+    else:
+        raise RuntimeError("Expected replay to be denied")
+    print("Phase 5 approval and broker smoke check passed")
 
 
 if __name__ == "__main__":
@@ -77,3 +112,6 @@ if __name__ == "__main__":
     if receipt["delivered_to"] != "sink/internal":
         raise RuntimeError("Expected an internal delivery receipt")
     print("Phase 4 information flow smoke check passed")
+    reviewer = os.environ.get("AGENTBOUND_REVIEWER_TOKEN")
+    if reviewer:
+        verify_approval(url, client, customer["artifact"], reviewer)

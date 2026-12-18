@@ -12,7 +12,7 @@ import (
 //go:embed policy.rego
 var policyModule string
 
-const policyRevision = "fixture-v4"
+const policyRevision = "fixture-v5"
 
 type policy struct {
 	query rego.PreparedEvalQuery
@@ -45,7 +45,7 @@ func (p policy) evaluate(ctx context.Context, claims delegation, session string,
 	}
 	effect, _ := value["effect"].(string)
 	reason, _ := value["reason"].(string)
-	if (effect != "allow" && effect != "deny") || reason == "" {
+	if (effect != "allow" && effect != "deny" && effect != "require_approval") || reason == "" {
 		return decision{}, errors.New("invalid policy decision")
 	}
 	return decision{Decision: effect, Reason: reason, PolicyRevision: policyRevision}, nil

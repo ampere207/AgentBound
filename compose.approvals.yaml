@@ -1,0 +1,44 @@
+services:
+  gateway:
+    environment:
+      AGENTBOUND_APPROVAL_DATABASE_URL: postgres://agentbound:${AGENTBOUND_POSTGRES_PASSWORD:?set AGENTBOUND_POSTGRES_PASSWORD}@approvals-db:5432/agentbound?sslmode=disable
+      AGENTBOUND_REVIEWER_TOKEN: ${AGENTBOUND_REVIEWER_TOKEN:?set AGENTBOUND_REVIEWER_TOKEN}
+      AGENTBOUND_REVIEWED_SINK_URL: http://reviewed-sink:8081/deliver
+      AGENTBOUND_SINK_TOKEN: ${AGENTBOUND_SINK_TOKEN:?set AGENTBOUND_SINK_TOKEN}
+    networks: [default, approval_backend]
+    depends_on:
+      approvals-db:
+        condition: service_healthy
+      reviewed-sink:
+        condition: service_started
+  approvals-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: agentbound
+      POSTGRES_DB: agentbound
+      POSTGRES_PASSWORD: ${AGENTBOUND_POSTGRES_PASSWORD:?set AGENTBOUND_POSTGRES_PASSWORD}
+    volumes:
+      - approvals_data:/var/lib/postgresql/data
+    networks: [approval_backend]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U agentbound -d agentbound]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+  reviewed-sink:
+    build: .
+    command: [reviewed-sink]
+    environment:
+      AGENTBOUND_LISTEN: 0.0.0.0:8081
+      AGENTBOUND_SINK_TOKEN: ${AGENTBOUND_SINK_TOKEN:?set AGENTBOUND_SINK_TOKEN}
+    networks: [approval_backend]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+networks:
+  approval_backend:
+    internal: true
+
+volumes:
+  approvals_data:

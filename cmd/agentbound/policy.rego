@@ -9,6 +9,9 @@ decision := {"effect": "deny", "reason": "session_mismatch"} if {
 } else := {"effect": "allow", "reason": "fixture_policy"} if {
 	input.proposal.tool == "fixture_read"
 	input.proposal.arguments.resource == "public/welcome"
+} else := {"effect": "require_approval", "reason": "human_approval_required"} if {
+	input.proposal.tool == "flow_deliver"
+	input.proposal.arguments.resource == "sink/reviewed"
 } else := {"effect": "allow", "reason": "flow_policy"} if {
 	input.proposal.arguments.resource in flow_resources[input.proposal.tool]
 }

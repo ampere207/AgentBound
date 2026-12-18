@@ -28,6 +28,22 @@ Use `flow_read` with a fixture source to get an opaque artifact handle. Pass han
 
 The local model fixture runs inside the gateway. Handles inherit the highest confidentiality, lowest integrity, and combined source provenance of their inputs. Raw content stays inside the runtime and authorized synthetic sinks. The internal sink accepts confidential artifacts, the external sink accepts public artifacts, and the trusted sink also requires trusted integrity. In-memory handles are bound to the signed user, agent, and session and expire with their source artifacts or delegation. Restarting clears handles and local deliveries.
 
+## Reviewed delivery
+
+Enable the isolated PostgreSQL and credentialed sink with the optional Compose file. Keep the reviewer credential separate from agent tokens and the sink credential.
+
+```sh
+export AGENTBOUND_POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+export AGENTBOUND_REVIEWER_TOKEN="$(openssl rand -hex 32)"
+export AGENTBOUND_SINK_TOKEN="$(openssl rand -hex 32)"
+docker compose -f compose.yaml -f compose.approvals.yaml up --build -d
+PYTHONPATH=sdk/python python3 scripts/smoke.py
+```
+
+A scoped `flow_deliver` call to `sink/reviewed` returns an approval ID. A reviewer reads `GET /v1/approvals/{id}` with the reviewer bearer token, inspects the operation, then sends `POST` to the same URL with the reviewed digest quoted in `If-Match`. The agent retries the original arguments with `X-AgentBound-Approval` or the SDK’s `approval_id` parameter. PostgreSQL consumes the approval before dispatch. A failed or ambiguous delivery still consumes it. The approval record persists across restarts, while its in-memory artifact becomes invalid after a gateway restart.
+
+Set `AGENTBOUND_TEST_APPROVAL_DATABASE_URL` to a disposable PostgreSQL database to include the expiry and concurrent replay check in `go test ./...`.
+
 ## Design
 
 The gateway validates each operation and controls access to downstream credentials. It can allow, deny or pause a request for human approval. Information flow policies limit which destinations may receive derived data, and audit records explain each decision. A planned capability graph will surface risky combinations of authorized tools.

@@ -113,7 +113,7 @@ func sourceData(resource string) (flowData, bool) {
 }
 
 func (f *flowRuntime) execute(ctx context.Context, claims delegation, p proposal) (json.RawMessage, error) {
-	owner := flowOwner{claims.Issuer, claims.Agent, claims.User, claims.Session}
+	owner := ownerOf(claims)
 	args := p.Arguments
 	now := time.Now()
 	switch p.Tool {
@@ -141,37 +141,53 @@ func (f *flowRuntime) execute(ctx context.Context, claims delegation, p proposal
 		data.text = text
 		return f.store(owner, time.Now(), claims.ExpiresAt, data)
 	case "flow_deliver":
-		if len(args.Inputs) != 1 {
+		if args.Resource == "sink/reviewed" {
 			return nil, errFlowInput
 		}
-		data, texts, err := f.resolve(owner, now, args.Inputs)
+		data, err := f.prepareDelivery(claims, args)
 		if err != nil {
 			return nil, err
 		}
-		var clearance confidentiality
-		minimumIntegrity := untrusted
-		switch args.Resource {
-		case "sink/internal":
-			clearance = confidential
-		case "sink/trusted":
-			clearance, minimumIntegrity = confidential, trusted
-		case "sink/external":
-			clearance = public
-		default:
-			return nil, errFlowInput
-		}
-		if data.secrecy > clearance {
-			return nil, &flowDenial{http.StatusForbidden, "flow_confidentiality"}
-		}
-		if data.integrity < minimumIntegrity {
-			return nil, &flowDenial{http.StatusForbidden, "flow_integrity"}
-		}
-		if err := f.deliver(ctx, args.Resource, texts[0]); err != nil {
+		if err := f.deliver(ctx, args.Resource, data.text); err != nil {
 			return nil, err
 		}
 		return json.Marshal(map[string]string{"delivered_to": args.Resource})
 	}
 	return nil, errFlowInput
+}
+
+func ownerOf(claims delegation) flowOwner {
+	return flowOwner{claims.Issuer, claims.Agent, claims.User, claims.Session}
+}
+
+func (f *flowRuntime) prepareDelivery(claims delegation, args arguments) (flowData, error) {
+	if len(args.Inputs) != 1 {
+		return flowData{}, errFlowInput
+	}
+	data, texts, err := f.resolve(ownerOf(claims), time.Now(), args.Inputs)
+	if err != nil {
+		return flowData{}, err
+	}
+	var clearance confidentiality
+	minimumIntegrity := untrusted
+	switch args.Resource {
+	case "sink/internal":
+		clearance = confidential
+	case "sink/trusted", "sink/reviewed":
+		clearance, minimumIntegrity = confidential, trusted
+	case "sink/external":
+		clearance = public
+	default:
+		return flowData{}, errFlowInput
+	}
+	if data.secrecy > clearance {
+		return flowData{}, &flowDenial{http.StatusForbidden, "flow_confidentiality"}
+	}
+	if data.integrity < minimumIntegrity {
+		return flowData{}, &flowDenial{http.StatusForbidden, "flow_integrity"}
+	}
+	data.text = texts[0]
+	return data, nil
 }
 
 func (f *flowRuntime) store(owner flowOwner, now time.Time, expiry int64, data flowData) (json.RawMessage, error) {

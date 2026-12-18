@@ -30,11 +30,13 @@ type decision struct {
 	Reason         string          `json:"reason"`
 	Result         json.RawMessage `json:"result,omitempty"`
 	PolicyRevision string          `json:"policy_revision,omitempty"`
+	ApprovalID     string          `json:"approval_id,omitempty"`
 }
 
-func invokeTool(auth verifier, rules policy, execute func(context.Context, delegation, proposal) (json.RawMessage, error)) http.HandlerFunc {
+func invokeTool(auth verifier, rules policy, approvals *approvalService, execute func(context.Context, delegation, proposal) (json.RawMessage, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
 		respond := func(status int, d decision) {
 			w.WriteHeader(status)
 			_ = json.NewEncoder(w).Encode(d)
@@ -68,8 +70,18 @@ func invokeTool(auth verifier, rules policy, execute func(context.Context, deleg
 			respond(http.StatusServiceUnavailable, decision{Decision: "deny", Reason: "policy_unavailable", PolicyRevision: policyRevision})
 			return
 		}
+		approvalIDs := r.Header.Values("X-AgentBound-Approval")
+		if evaluated.Decision == "require_approval" {
+			status, outcome := approvals.invoke(ctx, claims, p, approvalIDs, evaluated)
+			respond(status, outcome)
+			return
+		}
 		if evaluated.Decision != "allow" {
 			respond(http.StatusForbidden, evaluated)
+			return
+		}
+		if len(approvalIDs) != 0 {
+			respond(http.StatusBadRequest, decision{Decision: "deny", Reason: "approval_not_applicable", PolicyRevision: evaluated.PolicyRevision})
 			return
 		}
 		result, err := execute(ctx, claims, p)
@@ -145,6 +157,20 @@ func readObject(d *json.Decoder, fields map[string]func() error) error {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "reviewed-sink" {
+		token := os.Getenv("AGENTBOUND_SINK_TOKEN")
+		if !isHexSize(token, 32) {
+			log.Fatal("set AGENTBOUND_SINK_TOKEN to 32 random bytes in hex")
+		}
+		addr := os.Getenv("AGENTBOUND_LISTEN")
+		if addr == "" {
+			addr = "127.0.0.1:8081"
+		}
+		mux := http.NewServeMux()
+		mux.Handle("POST /deliver", &reviewedSink{token: token})
+		srv := &http.Server{Addr: addr, Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second}
+		log.Fatal(srv.ListenAndServe())
+	}
 	if len(os.Args) == 2 && os.Args[1] == "tool-pin" {
 		definition, err := io.ReadAll(io.LimitReader(os.Stdin, 65537))
 		if err != nil || len(definition) > 65536 {
@@ -167,7 +193,7 @@ func main() {
 		return
 	}
 	if len(os.Args) != 1 {
-		log.Fatal("usage: agentbound [tool-pin]")
+		log.Fatal("usage: agentbound [tool-pin|reviewed-sink]")
 	}
 	executable, err := os.Executable()
 	if err != nil {
@@ -192,8 +218,16 @@ func main() {
 	}
 	auth := verifier{issuer: issuer, key: key}
 	flows := newFlowRuntime()
+	approvals, err := configureApprovals(flows)
+	if err != nil {
+		log.Fatal(err)
+	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/invoke", invokeTool(auth, rules, func(ctx context.Context, claims delegation, p proposal) (json.RawMessage, error) {
+	if approvals != nil {
+		mux.HandleFunc("GET /v1/approvals/{id}", approvals.review)
+		mux.HandleFunc("POST /v1/approvals/{id}", approvals.review)
+	}
+	mux.HandleFunc("POST /v1/invoke", invokeTool(auth, rules, approvals, func(ctx context.Context, claims delegation, p proposal) (json.RawMessage, error) {
 		if p.Tool != "fixture_read" {
 			return flows.execute(ctx, claims, p)
 		}

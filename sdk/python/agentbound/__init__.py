@@ -5,7 +5,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-__all__ = ["AgentBoundClient", "InvocationError"]
+__all__ = ["AgentBoundClient", "ApprovalRequired", "InvocationError"]
 
 
 class InvocationError(Exception):
@@ -15,6 +15,12 @@ class InvocationError(Exception):
         self.status = status
         self.reason = reason
         super().__init__(f"AgentBound HTTP {status}: {reason}")
+
+
+class ApprovalRequired(InvocationError):
+    def __init__(self, approval_id: str, reason: str):
+        self.approval_id = approval_id
+        super().__init__(202, reason)
 
 
 class _NoRedirects(HTTPRedirectHandler):
@@ -46,18 +52,21 @@ class AgentBoundClient:
         self._timeout = timeout
         self._opener = build_opener(ProxyHandler({}), _NoRedirects())
 
-    def invoke(self, tool: str, arguments: dict) -> dict:
+    def invoke(self, tool: str, arguments: dict, *, approval_id: str | None = None) -> dict:
         """Return the MCP result or raise InvocationError for a gateway failure."""
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self._token}",
+            "X-AgentBound-Session": self._session,
+        }
+        if approval_id is not None:
+            headers["X-AgentBound-Approval"] = approval_id
         request = Request(
             self._url,
             data=json.dumps(
                 {"tool": tool, "arguments": arguments}, allow_nan=False
             ).encode(),
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self._token}",
-                "X-AgentBound-Session": self._session,
-            },
+            headers=headers,
         )
         try:
             response = self._opener.open(request, timeout=self._timeout)
@@ -73,6 +82,10 @@ class AgentBoundClient:
                 raise InvocationError(response.status, "invalid_response") from error
             if not isinstance(result, dict):
                 raise InvocationError(response.status, "invalid_response")
+            if response.status == 202 and result.get("decision") == "require_approval":
+                approval = result.get("approval_id")
+                if isinstance(approval, str) and approval:
+                    raise ApprovalRequired(approval, "human_approval_required")
             if response.status != 200 or result.get("decision") != "allow":
                 reason = result.get("reason")
                 raise InvocationError(

@@ -68,7 +68,7 @@ func TestInvocation(t *testing.T) {
 	noScope.Scopes = nil
 	broadScope.Scopes = []capability{{Tool: "fixture_read", Resource: "private/welcome"}}
 	dispatches := 0
-	h := invokeTool(auth, rules, func(ctx context.Context, _ delegation, p proposal) (json.RawMessage, error) {
+	h := invokeTool(auth, rules, nil, func(ctx context.Context, _ delegation, p proposal) (json.RawMessage, error) {
 		dispatches++
 		return executeFixture(ctx, binary, registry, p)
 	})
