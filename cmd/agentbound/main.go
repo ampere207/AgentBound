@@ -16,7 +16,8 @@ import (
 )
 
 type arguments struct {
-	Resource string `json:"resource"`
+	Resource string   `json:"resource"`
+	Inputs   []string `json:"inputs,omitempty"`
 }
 
 type proposal struct {
@@ -31,7 +32,7 @@ type decision struct {
 	PolicyRevision string          `json:"policy_revision,omitempty"`
 }
 
-func invokeTool(auth verifier, rules policy, execute func(context.Context, proposal) (json.RawMessage, error)) http.HandlerFunc {
+func invokeTool(auth verifier, rules policy, execute func(context.Context, delegation, proposal) (json.RawMessage, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		respond := func(status int, d decision) {
@@ -71,7 +72,14 @@ func invokeTool(auth verifier, rules policy, execute func(context.Context, propo
 			respond(http.StatusForbidden, evaluated)
 			return
 		}
-		result, err := execute(ctx, p)
+		result, err := execute(ctx, claims, p)
+		var flowErr *flowDenial
+		if errors.As(err, &flowErr) {
+			evaluated.Decision = "deny"
+			evaluated.Reason = flowErr.reason
+			respond(flowErr.status, evaluated)
+			return
+		}
 		if errors.Is(err, errToolQuarantined) || errors.Is(err, errToolArguments) {
 			evaluated.Decision = "deny"
 			if errors.Is(err, errToolQuarantined) {
@@ -101,6 +109,7 @@ func readProposal(d *json.Decoder) (proposal, error) {
 		"arguments": func() error {
 			return readObject(d, map[string]func() error{
 				"resource": func() error { return d.Decode(&p.Arguments.Resource) },
+				"inputs":   func() error { return d.Decode(&p.Arguments.Inputs) },
 			})
 		},
 	})
@@ -182,8 +191,15 @@ func main() {
 		log.Fatal(err)
 	}
 	auth := verifier{issuer: issuer, key: key}
+	flows := newFlowRuntime()
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/invoke", invokeTool(auth, rules, func(ctx context.Context, p proposal) (json.RawMessage, error) {
+	mux.HandleFunc("POST /v1/invoke", invokeTool(auth, rules, func(ctx context.Context, claims delegation, p proposal) (json.RawMessage, error) {
+		if p.Tool != "fixture_read" {
+			return flows.execute(ctx, claims, p)
+		}
+		if len(p.Arguments.Inputs) != 0 {
+			return nil, errFlowInput
+		}
 		return executeFixture(ctx, executable, registry, p)
 	}))
 	srv := &http.Server{Addr: addr, Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 8 * time.Second, IdleTimeout: 30 * time.Second}

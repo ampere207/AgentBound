@@ -23,7 +23,17 @@ def demo_token():
         "user": "demo-user",
         "sid": "demo-session",
         "exp": int(time.time()) + 60,
-        "scopes": [{"tool": "fixture_read", "resource": "public/welcome"}],
+        "scopes": [
+            {"tool": tool, "resource": resource}
+            for tool, resource in (
+                ("fixture_read", "public/welcome"),
+                ("flow_read", "fixture/customer"),
+                ("flow_read", "fixture/external-note"),
+                ("flow_model", "model/local"),
+                ("flow_deliver", "sink/internal"),
+                ("flow_deliver", "sink/external"),
+            )
+        ],
     }
     unsigned = b".".join(encode(json.dumps(part).encode()) for part in (header, claims))
     key = bytes.fromhex(os.environ["AGENTBOUND_DELEGATION_KEY"])
@@ -44,4 +54,26 @@ if __name__ == "__main__":
     result = client.invoke("fixture_read", {"resource": "public/welcome"})
     if result["structuredContent"]["invocations"] != 1:
         raise RuntimeError("Expected one fixture call")
-    print("Phase 3 SDK smoke check passed")
+    customer = client.invoke("flow_read", {"resource": "fixture/customer"})
+    note = client.invoke("flow_read", {"resource": "fixture/external-note"})
+    summary = client.invoke("flow_model", {
+        "resource": "model/local",
+        "inputs": [customer["artifact"], note["artifact"]],
+    })
+    if (summary["confidentiality"], summary["integrity"]) != ("confidential", "untrusted"):
+        raise RuntimeError("The summary did not inherit its input labels")
+    try:
+        client.invoke("flow_deliver", {
+            "resource": "sink/external", "inputs": [summary["artifact"]],
+        })
+    except InvocationError as error:
+        if (error.status, error.reason) != (403, "flow_confidentiality"):
+            raise
+    else:
+        raise RuntimeError("Expected the external sink to be denied")
+    receipt = client.invoke("flow_deliver", {
+        "resource": "sink/internal", "inputs": [summary["artifact"]],
+    })
+    if receipt["delivered_to"] != "sink/internal":
+        raise RuntimeError("Expected an internal delivery receipt")
+    print("Phase 4 information flow smoke check passed")

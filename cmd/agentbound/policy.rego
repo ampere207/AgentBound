@@ -9,6 +9,14 @@ decision := {"effect": "deny", "reason": "session_mismatch"} if {
 } else := {"effect": "allow", "reason": "fixture_policy"} if {
 	input.proposal.tool == "fixture_read"
 	input.proposal.arguments.resource == "public/welcome"
+} else := {"effect": "allow", "reason": "flow_policy"} if {
+	input.proposal.arguments.resource in flow_resources[input.proposal.tool]
+}
+
+flow_resources := {
+	"flow_read": {"fixture/customer", "fixture/public", "fixture/external-note"},
+	"flow_model": {"model/local"},
+	"flow_deliver": {"sink/internal", "sink/external", "sink/trusted"},
 }
 
 in_scope if {

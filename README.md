@@ -16,11 +16,17 @@ docker compose down
 
 With the same environment, `go run ./cmd/agentbound` runs the gateway locally. Run `go test ./...` to verify authorization and dispatch.
 
-Send `POST /v1/invoke` with a bearer token, `X-AgentBound-Session`, and JSON fields `tool` and `arguments.resource`. The gateway requires an HS256 token with type `agentbound-delegation+jwt`, the configured issuer, audience `agentbound-gateway`, expiry, agent subject, delegated user, session ID, and exact tool/resource scopes. The request session must match the signed session. The embedded policy permits only `fixture_read` on `public/welcome`. The smoke script acts as both issuer and client for local testing. In a deployment, only the trusted issuer and gateway receive the signing key, and the agent receives its scoped token.
+Send `POST /v1/invoke` with a bearer token, `X-AgentBound-Session`, and JSON fields `tool` and `arguments.resource`. The gateway requires an HS256 token with type `agentbound-delegation+jwt`, the configured issuer, audience `agentbound-gateway`, expiry, agent subject, delegated user, session ID, and exact tool/resource scopes. The request session must match the signed session. The embedded policy permits known fixture and information flow operations. The smoke script acts as both issuer and client for local testing. In a deployment, only the trusted issuer and gateway receive the signing key, and the agent receives its scoped token.
 
 Install the SDK with `python3 -m pip install ./sdk/python`. Use `AgentBoundClient(base_url, token, session).invoke("fixture_read", {"resource": "public/welcome"})` for application calls.
 
 A changed tool definition quarantines the fixture for the life of the gateway process. The configured pin is checked again on startup's first authorized call. After reviewing a new definition, compute its pin with `go run ./cmd/agentbound tool-pin < reviewed-tool.json`, set `AGENTBOUND_TOOL_PIN`, and restart the gateway. Persistent quarantine across restarts is outside this phase.
+
+## Information flow
+
+Use `flow_read` with a fixture source to get an opaque artifact handle. Pass handles in `arguments.inputs` to `flow_model` on `model/local` or pass one handle to `flow_deliver` on a named sink. Each operation still needs a matching delegation scope.
+
+The local model fixture runs inside the gateway. Handles inherit the highest confidentiality, lowest integrity, and combined source provenance of their inputs. Raw content stays inside the runtime and authorized synthetic sinks. The internal sink accepts confidential artifacts, the external sink accepts public artifacts, and the trusted sink also requires trusted integrity. In-memory handles are bound to the signed user, agent, and session and expire with their source artifacts or delegation. Restarting clears handles and local deliveries.
 
 ## Design
 

@@ -1,0 +1,244 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+type confidentiality int
+
+const (
+	public confidentiality = iota
+	internal
+	confidential
+	restricted
+)
+
+type integrity int
+
+const (
+	untrusted integrity = iota
+	trusted
+)
+
+type flowData struct {
+	text       string
+	secrecy    confidentiality
+	integrity  integrity
+	provenance []string
+	expires    time.Time
+}
+
+type flowOwner struct {
+	issuer, agent, user, session string
+}
+
+type storedFlowData struct {
+	data  flowData
+	owner flowOwner
+}
+
+type flowRuntime struct {
+	mu        sync.Mutex
+	artifacts map[string]storedFlowData
+	model     func(context.Context, []string) (string, error)
+	deliver   func(context.Context, string, string) error
+}
+
+type flowDenial struct {
+	status int
+	reason string
+}
+
+func (e *flowDenial) Error() string { return e.reason }
+
+var (
+	errProvenance = &flowDenial{http.StatusForbidden, "invalid_provenance"}
+	errFlowInput  = &flowDenial{http.StatusBadRequest, "invalid_flow_arguments"}
+)
+
+const (
+	maxFlowInputs    = 8
+	maxFlowArtifacts = 1024
+	maxModelOutput   = 4096
+	flowTTL          = 15 * time.Minute
+)
+
+func newFlowRuntime() *flowRuntime {
+	var sinkMu sync.Mutex
+	// The synthetic sinks retain a single local delivery each.
+	delivered := make(map[string]string)
+	return &flowRuntime{
+		artifacts: make(map[string]storedFlowData),
+		model: func(ctx context.Context, inputs []string) (string, error) {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			return "Fixture summary: " + strings.Join(inputs, " "), nil
+		},
+		deliver: func(ctx context.Context, destination, text string) error {
+			sinkMu.Lock()
+			defer sinkMu.Unlock()
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			delivered[destination] = text
+			return nil
+		},
+	}
+}
+
+func sourceData(resource string) (flowData, bool) {
+	var data flowData
+	switch resource {
+	case "fixture/public":
+		data = flowData{text: "Published support hours.", secrecy: public, integrity: trusted}
+	case "fixture/customer":
+		data = flowData{text: "Synthetic customer record 007.", secrecy: confidential, integrity: trusted}
+	case "fixture/external-note":
+		data = flowData{text: "Unverified external note.", secrecy: public, integrity: untrusted}
+	default:
+		return flowData{}, false
+	}
+	data.provenance = []string{resource}
+	return data, true
+}
+
+func (f *flowRuntime) execute(ctx context.Context, claims delegation, p proposal) (json.RawMessage, error) {
+	owner := flowOwner{claims.Issuer, claims.Agent, claims.User, claims.Session}
+	args := p.Arguments
+	now := time.Now()
+	switch p.Tool {
+	case "flow_read":
+		data, ok := sourceData(args.Resource)
+		if !ok || len(args.Inputs) != 0 {
+			return nil, errFlowInput
+		}
+		return f.store(owner, now, claims.ExpiresAt, data)
+	case "flow_model":
+		if args.Resource != "model/local" || len(args.Inputs) == 0 {
+			return nil, errFlowInput
+		}
+		data, texts, err := f.resolve(owner, now, args.Inputs)
+		if err != nil {
+			return nil, err
+		}
+		text, err := f.model(ctx, texts)
+		if err != nil {
+			return nil, err
+		}
+		if len(text) > maxModelOutput {
+			return nil, errors.New("model output exceeds fixture limit")
+		}
+		data.text = text
+		return f.store(owner, time.Now(), claims.ExpiresAt, data)
+	case "flow_deliver":
+		if len(args.Inputs) != 1 {
+			return nil, errFlowInput
+		}
+		data, texts, err := f.resolve(owner, now, args.Inputs)
+		if err != nil {
+			return nil, err
+		}
+		var clearance confidentiality
+		minimumIntegrity := untrusted
+		switch args.Resource {
+		case "sink/internal":
+			clearance = confidential
+		case "sink/trusted":
+			clearance, minimumIntegrity = confidential, trusted
+		case "sink/external":
+			clearance = public
+		default:
+			return nil, errFlowInput
+		}
+		if data.secrecy > clearance {
+			return nil, &flowDenial{http.StatusForbidden, "flow_confidentiality"}
+		}
+		if data.integrity < minimumIntegrity {
+			return nil, &flowDenial{http.StatusForbidden, "flow_integrity"}
+		}
+		if err := f.deliver(ctx, args.Resource, texts[0]); err != nil {
+			return nil, err
+		}
+		return json.Marshal(map[string]string{"delivered_to": args.Resource})
+	}
+	return nil, errFlowInput
+}
+
+func (f *flowRuntime) store(owner flowOwner, now time.Time, expiry int64, data flowData) (json.RawMessage, error) {
+	expires := time.Unix(expiry, 0)
+	if limit := now.Add(flowTTL); limit.Before(expires) {
+		expires = limit
+	}
+	if !data.expires.IsZero() && data.expires.Before(expires) {
+		expires = data.expires
+	}
+	if !now.Before(expires) {
+		return nil, errProvenance
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for id, item := range f.artifacts {
+		if !now.Before(item.data.expires) {
+			delete(f.artifacts, id)
+		}
+	}
+	if len(f.artifacts) >= maxFlowArtifacts {
+		return nil, &flowDenial{http.StatusServiceUnavailable, "artifact_capacity"}
+	}
+	var randomID [16]byte
+	if _, err := rand.Read(randomID[:]); err != nil {
+		return nil, err
+	}
+	id := hex.EncodeToString(randomID[:])
+	if _, exists := f.artifacts[id]; exists {
+		return nil, errors.New("artifact identifier collision")
+	}
+	data.expires = expires
+	f.artifacts[id] = storedFlowData{data: data, owner: owner}
+	return json.Marshal(map[string]any{
+		"artifact": id, "provenance": data.provenance,
+		"confidentiality": [...]string{"public", "internal", "confidential", "restricted"}[data.secrecy],
+		"integrity":       [...]string{"untrusted", "trusted"}[data.integrity],
+	})
+}
+
+func (f *flowRuntime) resolve(owner flowOwner, now time.Time, ids []string) (flowData, []string, error) {
+	if len(ids) > maxFlowInputs {
+		return flowData{}, nil, errFlowInput
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	combined := flowData{integrity: trusted}
+	texts := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		item, ok := f.artifacts[id]
+		if !ok || item.owner != owner || !now.Before(item.data.expires) {
+			return flowData{}, nil, errProvenance
+		}
+		if seen[id] {
+			return flowData{}, nil, errFlowInput
+		}
+		seen[id] = true
+		if combined.expires.IsZero() || item.data.expires.Before(combined.expires) {
+			combined.expires = item.data.expires
+		}
+		combined.secrecy = max(combined.secrecy, item.data.secrecy)
+		combined.integrity = min(combined.integrity, item.data.integrity)
+		combined.provenance = append(combined.provenance, item.data.provenance...)
+		texts = append(texts, item.data.text)
+	}
+	slices.Sort(combined.provenance)
+	combined.provenance = slices.Compact(combined.provenance)
+	return combined, texts, nil
+}

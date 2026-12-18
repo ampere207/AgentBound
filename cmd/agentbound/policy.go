@@ -12,7 +12,7 @@ import (
 //go:embed policy.rego
 var policyModule string
 
-const policyRevision = "fixture-v2"
+const policyRevision = "fixture-v4"
 
 type policy struct {
 	query rego.PreparedEvalQuery
