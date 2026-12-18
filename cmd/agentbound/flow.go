@@ -168,16 +168,8 @@ func (f *flowRuntime) prepareDelivery(claims delegation, args arguments) (flowDa
 	if err != nil {
 		return flowData{}, err
 	}
-	var clearance confidentiality
-	minimumIntegrity := untrusted
-	switch args.Resource {
-	case "sink/internal":
-		clearance = confidential
-	case "sink/trusted", "sink/reviewed":
-		clearance, minimumIntegrity = confidential, trusted
-	case "sink/external":
-		clearance = public
-	default:
+	clearance, minimumIntegrity, ok := sinkLimits(args.Resource)
+	if !ok {
 		return flowData{}, errFlowInput
 	}
 	if data.secrecy > clearance {
@@ -188,6 +180,19 @@ func (f *flowRuntime) prepareDelivery(claims delegation, args arguments) (flowDa
 	}
 	data.text = texts[0]
 	return data, nil
+}
+
+func sinkLimits(resource string) (confidentiality, integrity, bool) {
+	switch resource {
+	case "sink/internal":
+		return confidential, untrusted, true
+	case "sink/trusted", "sink/reviewed":
+		return confidential, trusted, true
+	case "sink/external":
+		return public, untrusted, true
+	default:
+		return public, untrusted, false
+	}
 }
 
 func (f *flowRuntime) store(owner flowOwner, now time.Time, expiry int64, data flowData) (json.RawMessage, error) {

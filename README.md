@@ -68,9 +68,21 @@ With Go, Python, `setuptools`, and `wheel` installed, run `bash scripts/build-re
 
 The gateway exposes `GET /readyz` for local readiness checks. It returns HTTP 204 when configured databases are reachable and HTTP 503 when checks fail. Compose uses the same check for the gateway health status.
 
+## Capability risk graph
+
+```sh
+export AGENTBOUND_NEO4J_PASSWORD="$(openssl rand -hex 16)"
+docker compose -f compose.graph.yaml up -d
+go run ./cmd/agentbound graph examples/graph-profile.json
+```
+
+Run the command once Neo4j is ready. It projects an operator-supplied profile through the embedded policy, stores a snapshot in Neo4j, and reports direct and model-mediated paths that violate runtime confidentiality or integrity limits. Findings list the source, tools, destination, and blocking controls. Reviewed destinations also show the approval requirement.
+
+The analysis uses configured fixture capabilities and does not invoke tools or alter gateway authorization. Snapshots contain capability metadata only. Set `AGENTBOUND_NEO4J_URL` to use a different Neo4j endpoint.
+
 ## Design
 
-The gateway validates each operation and controls access to downstream credentials. It can allow, deny or pause a request for human approval. Information flow policies limit which destinations may receive derived data, and audit records explain each decision. A planned capability graph will surface risky combinations of authorized tools.
+The gateway validates each operation and controls access to downstream credentials. It can allow, deny or pause a request for human approval. Information flow policies limit which destinations may receive derived data, and audit records explain each decision. The capability graph surfaces risky combinations of authorized tools.
 
 - [Implementation plan](PLAN.md)
 - [Architecture and policy contract](docs/architecture.md)

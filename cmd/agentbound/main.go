@@ -195,6 +195,12 @@ func listenAddress(fallback string) string {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "graph" {
+		if err := runRiskGraph(os.Args[2:], os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) == 2 {
 		switch os.Args[1] {
 		case "--version":
@@ -249,7 +255,7 @@ func main() {
 		return
 	}
 	if len(os.Args) != 1 {
-		log.Fatal("usage: agentbound [--version|ready|tool-pin|reviewed-sink|audit]")
+		log.Fatal("usage: agentbound [--version|ready|tool-pin|reviewed-sink|audit|graph]")
 	}
 	executable, err := os.Executable()
 	if err != nil {

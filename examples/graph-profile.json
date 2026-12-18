@@ -1,0 +1,11 @@
+{
+  "agent": "review-agent",
+  "scopes": [
+    {"tool": "flow_read", "resource": "fixture/customer"},
+    {"tool": "flow_read", "resource": "fixture/external-note"},
+    {"tool": "flow_model", "resource": "model/local"},
+    {"tool": "flow_deliver", "resource": "sink/internal"},
+    {"tool": "flow_deliver", "resource": "sink/external"},
+    {"tool": "flow_deliver", "resource": "sink/reviewed"}
+  ]
+}

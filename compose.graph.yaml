@@ -1,0 +1,12 @@
+services:
+  neo4j:
+    image: neo4j:5.26.35
+    environment:
+      NEO4J_AUTH: neo4j/${AGENTBOUND_NEO4J_PASSWORD:?set AGENTBOUND_NEO4J_PASSWORD}
+    ports:
+      - "127.0.0.1:${AGENTBOUND_NEO4J_PORT:-7474}:7474"
+    volumes:
+      - graph_data:/data
+
+volumes:
+  graph_data:
