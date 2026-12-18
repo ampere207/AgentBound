@@ -11,6 +11,7 @@ import (
 )
 
 const protocolVersion = "2025-11-25"
+const fixtureInit = `{"protocolVersion":"` + protocolVersion + `","capabilities":{"tools":{}},"serverInfo":{"name":"agentbound-fixture","version":"` + version + `"}}`
 const fixtureTool = `{"description":"Read the synthetic welcome fixture.","inputSchema":{"additionalProperties":false,"properties":{"resource":{"enum":["public/welcome"],"type":"string"}},"required":["resource"],"type":"object"},"name":"fixture_read"}`
 
 type message struct {
@@ -51,14 +52,29 @@ func executeFixture(ctx context.Context, executable string, registry *toolRegist
 
 	out := json.NewEncoder(input)
 	in := bufio.NewScanner(output)
-	call := func(id int, method string, params any) (json.RawMessage, error) {
-		if err := out.Encode(message{Version: "2.0", ID: id, Method: method, Params: params}); err != nil {
-			return nil, err
+	return executeMCP(ctx, registry, p, func(req message) (message, error) {
+		if err := out.Encode(req); err != nil {
+			return message{}, err
+		}
+		if req.ID == 0 {
+			return message{}, nil
 		}
 		var reply message
-		if !in.Scan() || json.Unmarshal(in.Bytes(), &reply) != nil ||
-			reply.Version != "2.0" || reply.ID != id || reply.Method != "" || reply.Error != nil || len(reply.Result) == 0 {
-			return nil, errors.New("invalid fixture response")
+		if !in.Scan() || json.Unmarshal(in.Bytes(), &reply) != nil {
+			return message{}, errors.New("invalid stdio MCP response")
+		}
+		return reply, nil
+	})
+}
+
+func executeMCP(ctx context.Context, registry *toolRegistry, p proposal, exchange func(message) (message, error)) (json.RawMessage, error) {
+	call := func(id int, method string, params any) (json.RawMessage, error) {
+		reply, err := exchange(message{Version: "2.0", ID: id, Method: method, Params: params})
+		if err != nil {
+			return nil, err
+		}
+		if reply.Version != "2.0" || reply.ID != id || reply.Method != "" || reply.Error != nil || len(reply.Result) == 0 {
+			return nil, errors.New("invalid MCP response")
 		}
 		return reply.Result, nil
 	}
@@ -82,7 +98,7 @@ func executeFixture(ctx context.Context, executable string, registry *toolRegist
 		negotiated.ServerInfo.Name != "agentbound-fixture" || negotiated.Capabilities.Tools == nil {
 		return nil, errors.New("unsupported fixture protocol")
 	}
-	if err := out.Encode(message{Version: "2.0", Method: "notifications/initialized"}); err != nil {
+	if _, err := exchange(message{Version: "2.0", Method: "notifications/initialized"}); err != nil {
 		return nil, err
 	}
 	return callRegisteredTool(ctx, registry, call, p)
@@ -128,7 +144,7 @@ func serveFixture(reader io.Reader, writer io.Writer) error {
 		reply := message{Version: "2.0", ID: req.ID}
 		switch req.Method {
 		case "initialize":
-			reply.Result = json.RawMessage(`{"protocolVersion":"` + protocolVersion + `","capabilities":{"tools":{}},"serverInfo":{"name":"agentbound-fixture","version":"` + version + `"}}`)
+			reply.Result = json.RawMessage(fixtureInit)
 		case "notifications/initialized":
 			initialized = true
 			continue
@@ -144,14 +160,7 @@ func serveFixture(reader io.Reader, writer io.Writer) error {
 				break
 			}
 			invocations++
-			result, err := json.Marshal(map[string]any{
-				"content":           []map[string]string{{"type": "text", "text": "Synthetic fixture result"}},
-				"structuredContent": map[string]int{"invocations": invocations},
-			})
-			if err != nil {
-				return err
-			}
-			reply.Result = result
+			reply.Result = fixtureOutput(invocations)
 		default:
 			reply.Error = &rpcError{Code: -32601, Message: "unknown method"}
 		}
@@ -162,4 +171,12 @@ func serveFixture(reader io.Reader, writer io.Writer) error {
 		}
 	}
 	return in.Err()
+}
+
+func fixtureOutput(invocations int) json.RawMessage {
+	result, _ := json.Marshal(map[string]any{
+		"content":           []map[string]string{{"type": "text", "text": "Synthetic fixture result"}},
+		"structuredContent": map[string]int{"invocations": invocations},
+	})
+	return result
 }

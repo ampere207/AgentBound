@@ -92,6 +92,12 @@ Open the local URL and select **Import evidence**. The dashboard reads a graph r
 
 Run `npm test` and `npm run build` from `dashboard/` to verify the parser and build the static site. To exercise the deployed UI, install Chromium with `npx playwright install chromium` and run `npm run test:browser` against the built export.
 
+## Additional integrations
+
+The gateway defaults to MCP over stdio. To use the isolated Streamable HTTP fixture, set `AGENTBOUND_MCP_HTTP_TOKEN="$(openssl rand -hex 32)"` and run `docker compose -f compose.yaml -f compose.mcp-http.yaml up --build` with the usual gateway environment. The HTTP client supports stateless JSON responses for the pinned tool and applies the same authorization, definition pinning, and argument schema checks as stdio. SSE and stateful MCP sessions are outside this integration.
+
+For OpenAI Responses function calls, use `agentbound.openai.invoke_response_tool(client, item.model_dump())`. It sends each proposed call through the gateway and returns a `function_call_output` item after success. The adapter makes no model API calls. Run `AGENTBOUND_VERIFY_MCP_HTTP=1 bash scripts/verify-compose.sh` to check the HTTP integration end to end.
+
 ## Design
 
 The gateway validates each operation and controls access to downstream credentials. It can allow, deny or pause a request for human approval. Information flow policies limit which destinations may receive derived data, and audit records explain each decision. The capability graph surfaces risky combinations of authorized tools.

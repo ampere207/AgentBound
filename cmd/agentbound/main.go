@@ -195,6 +195,15 @@ func listenAddress(fallback string) string {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "mcp-fixture" {
+		token := os.Getenv("AGENTBOUND_MCP_HTTP_TOKEN")
+		if !isHexSize(token, 32) {
+			log.Fatal("set AGENTBOUND_MCP_HTTP_TOKEN to 32 random bytes in hex")
+		}
+		srv := &http.Server{Addr: listenAddress("127.0.0.1:8082"), Handler: httpFixture(token),
+			ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
+		log.Fatal(srv.ListenAndServe())
+	}
 	if len(os.Args) > 1 && os.Args[1] == "graph" {
 		if err := runRiskGraph(os.Args[2:], os.Stdout); err != nil {
 			log.Fatal(err)
@@ -255,7 +264,7 @@ func main() {
 		return
 	}
 	if len(os.Args) != 1 {
-		log.Fatal("usage: agentbound [--version|ready|tool-pin|reviewed-sink|audit|graph]")
+		log.Fatal("usage: agentbound [--version|ready|tool-pin|reviewed-sink|mcp-fixture|audit|graph]")
 	}
 	executable, err := os.Executable()
 	if err != nil {
@@ -274,6 +283,14 @@ func main() {
 	registry, err := newToolRegistry(os.Getenv("AGENTBOUND_TOOL_PIN"))
 	if err != nil {
 		log.Fatal(err)
+	}
+	transport, err := newHTTPMCP(os.Getenv("AGENTBOUND_MCP_HTTP_URL"), os.Getenv("AGENTBOUND_MCP_HTTP_TOKEN"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	if transport != nil && !validMCPCredential(transport.token, os.Getenv("AGENTBOUND_DELEGATION_KEY"),
+		os.Getenv("AGENTBOUND_REVIEWER_TOKEN"), os.Getenv("AGENTBOUND_SINK_TOKEN")) {
+		log.Fatal("use a distinct MCP HTTP credential")
 	}
 	auth := verifier{issuer: issuer, key: key}
 	flows := newFlowRuntime()
@@ -313,6 +330,9 @@ func main() {
 		}
 		if len(p.Arguments.Inputs) != 0 {
 			return nil, errFlowInput
+		}
+		if transport != nil {
+			return transport.execute(ctx, registry, p)
 		}
 		return executeFixture(ctx, executable, registry, p)
 	}))

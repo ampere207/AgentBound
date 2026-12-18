@@ -10,6 +10,7 @@ import time
 import urllib.request
 
 from agentbound import AgentBoundClient, ApprovalRequired, InvocationError
+from agentbound.openai import invoke_response_tool
 
 
 def demo_token():
@@ -86,7 +87,13 @@ if __name__ == "__main__":
             raise
     else:
         raise RuntimeError("Expected private resource to be denied")
-    result = client.invoke("fixture_read", {"resource": "public/welcome"})
+    output = invoke_response_tool(client, {
+        "type": "function_call", "call_id": "call_fixture", "name": "fixture_read",
+        "arguments": '{"resource":"public/welcome"}',
+    })
+    if output["type"] != "function_call_output" or output["call_id"] != "call_fixture":
+        raise RuntimeError("Unexpected Responses tool output")
+    result = json.loads(output["output"])
     if result["structuredContent"]["invocations"] != 1:
         raise RuntimeError("Expected one fixture call")
     customer = client.invoke("flow_read", {"resource": "fixture/customer"})

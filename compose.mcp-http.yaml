@@ -1,0 +1,30 @@
+services:
+  gateway:
+    environment:
+      AGENTBOUND_MCP_HTTP_URL: http://mcp-fixture:8082/mcp
+      AGENTBOUND_MCP_HTTP_TOKEN: ${AGENTBOUND_MCP_HTTP_TOKEN:?set AGENTBOUND_MCP_HTTP_TOKEN}
+    networks:
+      default: {}
+      mcp_backend: {}
+    depends_on:
+      mcp-fixture:
+        condition: service_healthy
+  mcp-fixture:
+    build: .
+    command: [mcp-fixture]
+    environment:
+      AGENTBOUND_LISTEN: 0.0.0.0:8082
+      AGENTBOUND_MCP_HTTP_TOKEN: ${AGENTBOUND_MCP_HTTP_TOKEN:?set AGENTBOUND_MCP_HTTP_TOKEN}
+    networks: [mcp_backend]
+    healthcheck:
+      test: [CMD, /agentbound, ready]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+networks:
+  mcp_backend:
+    internal: true

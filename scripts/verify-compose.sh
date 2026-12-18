@@ -5,6 +5,10 @@ cd "$(dirname "$0")/.."
 check_dir=$(mktemp -d)
 project="agentbound-check-$(openssl rand -hex 6)"
 compose=(docker compose -p "$project" -f compose.yaml -f compose.approvals.yaml)
+if [ "${AGENTBOUND_VERIFY_MCP_HTTP:-0}" = 1 ]; then
+  compose+=(-f compose.mcp-http.yaml)
+  export AGENTBOUND_MCP_HTTP_TOKEN="$(openssl rand -hex 32)"
+fi
 cleanup() {
   status=$?
   if [ "$status" -ne 0 ]; then

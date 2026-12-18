@@ -5,7 +5,9 @@ services:
       AGENTBOUND_REVIEWER_TOKEN: ${AGENTBOUND_REVIEWER_TOKEN:?set AGENTBOUND_REVIEWER_TOKEN}
       AGENTBOUND_REVIEWED_SINK_URL: http://reviewed-sink:8081/deliver
       AGENTBOUND_SINK_TOKEN: ${AGENTBOUND_SINK_TOKEN:?set AGENTBOUND_SINK_TOKEN}
-    networks: [default, approval_backend]
+    networks:
+      default: {}
+      approval_backend: {}
     depends_on:
       approvals-db:
         condition: service_healthy
