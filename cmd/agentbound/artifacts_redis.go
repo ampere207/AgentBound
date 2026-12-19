@@ -22,6 +22,8 @@ type redisArtifacts struct {
 }
 
 type artifactPayload struct {
+	Parents    []string
+	Revision   string
 	Text       string          `json:"text"`
 	Secrecy    confidentiality `json:"secrecy"`
 	Integrity  integrity       `json:"integrity"`
@@ -83,7 +85,7 @@ func (s *redisArtifacts) ping(ctx context.Context) error {
 func (s *redisArtifacts) put(ctx context.Context, id string, item storedFlowData) error {
 	d, o := item.data, item.owner
 	payload, err := json.Marshal(artifactPayload{
-		Text: d.text, Secrecy: d.secrecy, Integrity: d.integrity, Provenance: d.provenance,
+		Parents: d.parents, Revision: d.revision, Text: d.text, Secrecy: d.secrecy, Integrity: d.integrity, Provenance: d.provenance,
 		Expires: d.expires, Owner: [4]string{o.issuer, o.agent, o.user, o.session},
 	})
 	if err != nil {
@@ -136,7 +138,7 @@ func (s *redisArtifacts) get(ctx context.Context, ids []string) ([]storedFlowDat
 			return nil, errArtifactStore
 		}
 		result = append(result, storedFlowData{
-			data:  flowData{text: d.Text, secrecy: d.Secrecy, integrity: d.Integrity, provenance: d.Provenance, expires: d.Expires},
+			data:  flowData{parents: d.Parents, revision: d.Revision, text: d.Text, secrecy: d.Secrecy, integrity: d.Integrity, provenance: d.Provenance, expires: d.Expires},
 			owner: flowOwner{d.Owner[0], d.Owner[1], d.Owner[2], d.Owner[3]},
 		})
 	}

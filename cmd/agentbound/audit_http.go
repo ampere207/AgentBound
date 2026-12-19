@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -32,14 +33,14 @@ func (a *invocationAudit) bind(claims delegation, p proposal, pin string, approv
 	}
 	a.event.Issuer, a.event.Agent, a.event.User, a.event.Session = claims.Issuer, claims.Agent, claims.User, claims.Session
 	switch p.Tool {
-	case "mcp_call", "fixture_read", "flow_read", "flow_model", "flow_deliver":
+	case "flow_ingest", "mcp_call", "fixture_read", "flow_read", "flow_model", "flow_deliver":
 		a.event.Operation = p.Tool
 	default:
 		a.event.Operation = "unknown_tool"
 	}
 	switch p.Arguments.Resource {
 	case "public/welcome", "fixture/customer", "fixture/public", "fixture/external-note",
-		"model/local", "model/agent", "sink/internal", "sink/external", "sink/trusted", "sink/reviewed":
+		"context/document", "context/memory", "context/message", "model/local", "model/agent", "sink/internal", "sink/external", "sink/trusted", "sink/reviewed":
 		a.event.Resource = p.Arguments.Resource
 	}
 	switch {
@@ -52,7 +53,7 @@ func (a *invocationAudit) bind(claims delegation, p proposal, pin string, approv
 	}
 	normalized, _ := json.Marshal(p)
 	a.event.RequestDigest = a.store.fingerprint("request", normalized)
-	for _, input := range p.Arguments.Inputs {
+	for _, input := range decisionInputs(p.Arguments.Inputs, claims.Context) {
 		if isHexSize(input, 16) {
 			a.event.Inputs = append(a.event.Inputs, a.store.fingerprint("artifact", []byte(input)))
 		}
@@ -71,15 +72,19 @@ func (a *invocationAudit) record(ctx context.Context, stage string, status int, 
 	if d.ApprovalID != "" {
 		e.Approval = a.store.fingerprint("approval", []byte(d.ApprovalID))
 	}
-	if status == http.StatusOK && (e.Operation == "flow_read" || e.Operation == "flow_model") {
+	if status == http.StatusOK && (e.Operation == "mcp_call" || e.Operation == "flow_ingest" || e.Operation == "flow_read" || e.Operation == "flow_model") {
 		var metadata struct {
+			Revision string   `json:"revision"`
 			Artifact string   `json:"artifact"`
 			Sources  []string `json:"provenance"`
 		}
 		if json.Unmarshal(d.Result, &metadata) == nil && isHexSize(metadata.Artifact, 16) {
+			if metadata.Revision != "" {
+				e.ToolRevision = metadata.Revision
+			}
 			e.Artifact = a.store.fingerprint("artifact", []byte(metadata.Artifact))
 			for _, source := range metadata.Sources {
-				if _, ok := sourceData(source); ok {
+				if _, ok := sourceData(source); ok || strings.HasPrefix(source, "mcp/") || strings.HasPrefix(source, "context/") || source == "agent/task" {
 					e.Sources = append(e.Sources, source)
 				}
 			}

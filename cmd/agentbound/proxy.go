@@ -19,11 +19,12 @@ import (
 )
 
 type mcpServer struct {
-	Name      string            `json:"name"`
-	URL       string            `json:"url"`
-	TokenEnv  string            `json:"token_env"`
-	Command   []string          `json:"command"`
-	Pins      map[string]string `json:"pins"`
+	Labels    map[string]confidentiality `json:"labels,omitempty"`
+	Name      string                     `json:"name"`
+	URL       string                     `json:"url"`
+	TokenEnv  string                     `json:"token_env"`
+	Command   []string                   `json:"command"`
+	Pins      map[string]string          `json:"pins"`
 	transport *httpMCP
 }
 type mcpProxy struct {
@@ -64,6 +65,11 @@ func loadProxy(path string) (*mcpProxy, error) {
 	for id, s := range p.Servers {
 		if s == nil || !profileName.MatchString(id) || strings.Contains(id, "__") || s.Name == "" || len(s.Pins) == 0 {
 			return nil, errCatalog
+		}
+		for name, v := range s.Labels {
+			if s.Pins[name] == "" || v < public || v > restricted {
+				return nil, errCatalog
+			}
 		}
 		for name, pin := range s.Pins {
 			if !profileName.MatchString(name) || !isHexSize(pin, 32) || strings.Contains(name, "__") || len(id)+len(name) > 62 {
@@ -262,6 +268,7 @@ func (p *mcpProxy) list(ctx context.Context, c delegation, rules policy) ([]map[
 			if json.Unmarshal(listing[name], &tool) != nil {
 				return nil, errCatalog
 			}
+			delete(tool, "outputSchema")
 			tool["name"] = id + "__" + name
 			tools = append(tools, tool)
 		}
@@ -333,7 +340,7 @@ func (p *mcpProxy) handler(auth verifier, rules policy, invoke http.Handler) htt
 			if json.Unmarshal(out.Body.Bytes(), &d) != nil || out.Code != 200 || d.Decision != "allow" {
 				answer["error"] = rpcError{Code: -32001, Message: "operation denied or unavailable"}
 			} else {
-				answer["result"] = d.Result
+				answer["result"] = map[string]any{"content": []any{map[string]string{"type": "text", "text": string(d.Result)}}, "structuredContent": d.Result}
 			}
 		default:
 			answer["error"] = rpcError{Code: -32601, Message: "unsupported method"}

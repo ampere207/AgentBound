@@ -174,7 +174,7 @@ func readProposal(d *json.Decoder) (proposal, error) {
 	if (p.Tool == "mcp_call") != (p.Arguments.Params != nil) || (p.Tool == "mcp_call" && len(p.Arguments.Inputs) != 0) {
 		return p, errToolArguments
 	}
-	if _, err := d.Token(); err != io.EOF || p.Tool == "" || p.Arguments.Resource == "" || (p.Arguments.Task != "" && (p.Tool != "flow_model" || p.Arguments.Resource != "model/agent")) {
+	if _, err := d.Token(); err != io.EOF || p.Tool == "" || p.Arguments.Resource == "" || (p.Arguments.Task != "" && p.Tool != "flow_ingest" && (p.Tool != "flow_model" || p.Arguments.Resource != "model/agent")) {
 		return p, errors.New("invalid proposal")
 	}
 	return p, nil
@@ -383,8 +383,11 @@ func main() {
 		log.Fatal(err)
 	}
 	invoke := invokeTool(auth, rules, approvals, audit, registry.pin, func(ctx context.Context, claims delegation, p proposal) (json.RawMessage, error) {
+		if len(claims.Context) > 0 && (p.Tool == "mcp_call" || p.Tool == "fixture_read") {
+			return nil, errProvenance
+		}
 		if p.Tool == "mcp_call" {
-			return proxy.call(ctx, p.Arguments)
+			return flows.captureMCP(ctx, claims, proxy, p.Arguments)
 		}
 		if p.Tool != "fixture_read" {
 			return flows.execute(ctx, claims, p)

@@ -100,3 +100,13 @@ class AgentBoundClient:
         return self.invoke("flow_model", {
             "resource": "model/agent", "task": task, "inputs": inputs or [],
         })
+
+    def ingest(self, text: str, *, source: str = "document") -> dict:
+        """Store a retrieved document, memory entry or message as a protected input."""
+        if source not in ("document", "memory", "message"):
+            raise ValueError("unknown context source")
+        return self.invoke("flow_ingest", {"resource": "context/" + source, "task": text})
+
+    def mcp_call(self, resource: str, params: dict) -> dict:
+        """Return the gateway-owned artifact for a registered MCP tool result."""
+        return self.invoke("mcp_call", {"resource": resource, "params": params})

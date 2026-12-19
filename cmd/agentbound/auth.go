@@ -21,6 +21,7 @@ type capability struct {
 }
 
 type delegation struct {
+	Context   []string     `json:"context,omitempty"`
 	Issuer    string       `json:"iss"`
 	Audience  string       `json:"aud"`
 	Agent     string       `json:"sub"`

@@ -19,3 +19,9 @@ Set AGENTBOUND_MCP_REGISTRY to a trusted JSON file. Example for a reviewed publi
 ```
 
 Supply a separate 32-byte hex bearer secret per HTTP server, or replace url and token_env with command (an argv array starting with an approved absolute executable). Register only trusted constrained tools. Grant mcp_call on docs__fixture_read. Send authenticated JSON-RPC POSTs to /mcp with the delegation and X-AgentBound-Session. Discovery exposes scoped pinned tools only. The generic invoke form uses resource and params. The proxy handles stateless JSON and newline stdio. Use a protected durable writable state directory shared by replicas. Review changed definitions offline with `agentbound tool-pin NAME < definition.json`, deploy the reviewed pins and run `agentbound mcp-reapprove docs__fixture_read DIGEST` as the registry administrator. It checks the live definition before clearing the quarantine marker.
+
+### Managed context
+
+Grant flow_ingest on context/document, context/memory or context/message. Use `doc = client.ingest(retrieved_text)`, `memory = client.ingest(previous_text, source="memory")` and `client.run_agent("Summarize", [doc["artifact"], memory["artifact"]])`. Ingested text is confidential and untrusted. The 4096-byte invocation limit applies. Registered MCP calls now return artifact metadata, including through /mcp. MCP output is untrusted and defaults to confidential. Optional per-server labels map reviewed tool names to confidentiality integers 0–3. Use only within approved service classifications. Results contain parent IDs for lineage, never raw model or registered tool content.
+
+A trusted issuer can bind previous context handles to the signed context array of a new grant for the same owner. Model and delivery operations add those mandatory influences even if the caller omits them. Such grants cannot invoke raw tools. Keep aggregate context within eight references. Redis retains lineage and parent references for the artifact lifetime.

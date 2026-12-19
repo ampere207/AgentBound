@@ -28,6 +28,8 @@ const (
 )
 
 type flowData struct {
+	parents    []string
+	revision   string
 	text       string
 	secrecy    confidentiality
 	integrity  integrity
@@ -115,6 +117,8 @@ func (f *flowRuntime) execute(ctx context.Context, claims delegation, p proposal
 	args := p.Arguments
 	now := time.Now()
 	switch p.Tool {
+	case "flow_ingest":
+		return f.ingest(ctx, claims, args)
 	case "flow_read":
 		data, ok := sourceData(args.Resource)
 		if !ok || len(args.Inputs) != 0 {
@@ -122,6 +126,7 @@ func (f *flowRuntime) execute(ctx context.Context, claims delegation, p proposal
 		}
 		return f.store(ctx, owner, now, claims.ExpiresAt, data)
 	case "flow_model":
+		args.Inputs = decisionInputs(args.Inputs, claims.Context)
 		if args.Resource == "model/agent" {
 			return f.inference.run(ctx, f, claims, args)
 		}
@@ -139,6 +144,8 @@ func (f *flowRuntime) execute(ctx context.Context, claims delegation, p proposal
 		if len(text) > maxModelOutput {
 			return nil, errors.New("model output exceeds fixture limit")
 		}
+		data.parents = slices.Clone(args.Inputs)
+		data.revision = "model/local"
 		data.text = text
 		return f.store(ctx, owner, time.Now(), claims.ExpiresAt, data)
 	case "flow_deliver":
@@ -165,7 +172,7 @@ func (f *flowRuntime) prepareDelivery(ctx context.Context, claims delegation, ar
 	if len(args.Inputs) != 1 {
 		return flowData{}, errFlowInput
 	}
-	data, texts, err := f.resolve(ctx, ownerOf(claims), args.Inputs)
+	data, texts, err := f.resolve(ctx, ownerOf(claims), decisionInputs(args.Inputs, claims.Context))
 	if err != nil {
 		return flowData{}, err
 	}
@@ -179,6 +186,8 @@ func (f *flowRuntime) prepareDelivery(ctx context.Context, claims delegation, ar
 	if data.integrity < minimumIntegrity {
 		return flowData{}, &flowDenial{http.StatusForbidden, "flow_integrity"}
 	}
+	data.parents = slices.Clone(args.Inputs)
+	data.revision = "model/local"
 	data.text = texts[0]
 	return data, nil
 }
@@ -211,12 +220,17 @@ func (f *flowRuntime) store(ctx context.Context, owner flowOwner, now time.Time,
 	if err != nil {
 		return nil, err
 	}
+	slices.Sort(data.provenance)
+	data.provenance = slices.Compact(data.provenance)
+	if len(data.provenance) > 128 {
+		return nil, errFlowInput
+	}
 	data.expires = expires
 	if err := f.artifacts.put(ctx, id, storedFlowData{data: data, owner: owner}); err != nil {
 		return nil, err
 	}
 	return json.Marshal(map[string]any{
-		"artifact": id, "provenance": data.provenance,
+		"artifact": id, "parents": data.parents, "revision": data.revision, "provenance": data.provenance,
 		"confidentiality": [...]string{"public", "internal", "confidential", "restricted"}[data.secrecy],
 		"integrity":       [...]string{"untrusted", "trusted"}[data.integrity],
 	})

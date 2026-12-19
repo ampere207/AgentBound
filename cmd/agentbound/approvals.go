@@ -20,6 +20,7 @@ import (
 const approvalLifetime = 2 * time.Minute
 
 type approvalBinding struct {
+	Context        []string `json:"context,omitempty"`
 	Issuer         string   `json:"issuer"`
 	Agent          string   `json:"agent"`
 	User           string   `json:"user"`
@@ -158,7 +159,7 @@ func (s *approvalService) invoke(ctx context.Context, claims delegation, p propo
 		}
 		return deny(http.StatusServiceUnavailable, "delivery_unavailable")
 	}
-	binding := approvalBinding{
+	binding := approvalBinding{Context: claims.Context,
 		Issuer: claims.Issuer, Agent: claims.Agent, User: claims.User, Session: claims.Session,
 		Proposal: p, Destination: s.broker.destination, ToolRevision: reviewedSinkRevision,
 		PolicyRevision: d.PolicyRevision,

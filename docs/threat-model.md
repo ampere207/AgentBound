@@ -18,3 +18,5 @@ The initial scope excludes model weight poisoning, adversarial training, halluci
 The configured chat provider receives public task instructions and only artifacts within its operator-assigned clearance. Treat the provider as an authorized data processor with untrusted outputs. The gateway owns the transient conversation, accepts one structured read per turn and denies unsupported calls. Never place protected data in the free-form task.
 
 The registry file, quarantine directory and operator account are trusted. A local stdio command runs under the gateway OS identity with an empty environment. Use isolated servers for third-party code. Restrict the service account of each registered tool. Pinning checks advertised contracts, not the safety of a service or its output.
+
+Inference selections inherit the entire submitted context even when the chosen text itself is trusted. Across independent requests the issuer must require the relevant decision context and withhold broader tokens. Unobserved external memory and alternate credentials remain outside this guarantee. Public fixture_read remains a separate demonstration.

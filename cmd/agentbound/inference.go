@@ -64,6 +64,10 @@ func (m *inference) complete(ctx context.Context, history []chatMessage, resourc
 	if len(resources) > 0 {
 		payload["tools"] = []any{map[string]any{"type": "function", "function": map[string]any{"name": "flow_read", "description": "Retrieve a permitted source", "parameters": map[string]any{"type": "object", "properties": map[string]any{"resource": map[string]any{"type": "string", "enum": resources}}, "required": []string{"resource"}, "additionalProperties": false}}}}
 	}
+	if len(history) > 2 {
+		tools, _ := payload["tools"].([]any)
+		payload["tools"] = append(tools, map[string]any{"type": "function", "function": map[string]any{"name": "select_input", "description": "Return one original context item by 1-based position as the final answer", "parameters": map[string]any{"type": "object", "properties": map[string]any{"index": map[string]string{"type": "integer"}}, "required": []string{"index"}, "additionalProperties": false}}})
+	}
 	b, err := json.Marshal(payload)
 	if err != nil || len(b) > 131072 {
 		return chatMessage{}, errInference
@@ -150,11 +154,16 @@ func (m *inference) run(ctx context.Context, f *flowRuntime, c delegation, args 
 			return nil, err
 		}
 		if len(msg.Calls) == 0 {
-			data.text = msg.Content
-			data.integrity = untrusted
-			return f.store(ctx, ownerOf(c), time.Now(), c.ExpiresAt, data)
+			return f.decisionArtifact(ctx, c, data, args.Inputs, msg.Content)
 		}
 		call := msg.Calls[0]
+		if call.Type == "function" && call.Function.Name == "select_input" && call.ID != "" && !seen[call.ID] {
+			var selected struct{ Index int }
+			if strictDecode([]byte(call.Function.Arguments), &selected) != nil || selected.Index < 1 || selected.Index > len(texts) {
+				return nil, errFlowInput
+			}
+			return f.decisionArtifact(ctx, c, data, args.Inputs, texts[selected.Index-1])
+		}
 		if turn == 4 || call.Type != "function" || call.ID == "" || seen[call.ID] || call.Function.Name != "flow_read" {
 			return nil, &flowDenial{403, "agent_tool_denied"}
 		}
