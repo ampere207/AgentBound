@@ -32,7 +32,7 @@ export type AuditEvent = {
 
 export type Approval = {
   id: string;
-  state: "pending" | "approved" | "consumed";
+  state: "pending" | "approved" | "consumed" | "cancelled" | "rejected" | "expired";
   expires_at: string;
   resource?: string;
 };
@@ -104,7 +104,7 @@ function parseAudit(value: unknown): AuditEvent {
 
 function parseApproval(value: Record<string, unknown>): Approval {
   if (!identifier(value.id, 32) || !date(value.expires_at) ||
-      (value.state !== "pending" && value.state !== "approved" && value.state !== "consumed")) {
+      (value.state !== "pending" && value.state !== "approved" && value.state !== "consumed" && value.state !== "rejected" && value.state !== "cancelled" && value.state !== "expired")) {
     throw new Error("The approval does not match the AgentBound review export format.");
   }
   const request = object(value.request) ? value.request : undefined;

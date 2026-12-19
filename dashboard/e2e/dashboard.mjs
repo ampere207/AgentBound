@@ -48,6 +48,12 @@ try {
   await page.getByRole("button", { name: "Use demo" }).click();
   await page.getByRole("heading", { name: "Security overview" }).waitFor();
 
+  await page.route("**/v1/ops/snapshot?*", route => route.fulfill({json: {role: "observer", at: new Date().toISOString(), events: demoAudit}}));
+  await page.getByRole("button", {name:"Live operations"}).click();
+  await page.getByLabel("Operator token").fill("synthetic");
+  await page.getByRole("button",{name:"Connect",exact:true}).click();
+  await page.getByText(/Live · observer/).waitFor();
+  await page.getByRole("button",{name:"Disconnect"}).click();
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   assert.deepEqual(pageErrors, []);

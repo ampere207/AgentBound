@@ -5,6 +5,7 @@ import {
   Background, BackgroundVariant, Controls, Handle, MarkerType, Position, ReactFlow,
 } from "@xyflow/react";
 import type { Edge, Node, NodeProps } from "@xyflow/react";
+import Live from "./live";
 import { demoApprovals, demoAudit, demoGraph } from "../lib/demo";
 import {
   findingTitle, graphPaths, maximumFileBytes, parseEvidence,
@@ -16,6 +17,7 @@ const views = [
   { name: "Risk paths", icon: "⌘" },
   { name: "Audit trail", icon: "≡" },
   { name: "Approvals", icon: "✓" },
+  { name: "Live operations", icon: "◉" },
 ] as const;
 type View = typeof views[number]["name"];
 type FlowNode = Node<{ label: string; column: number; active: boolean }, "capability">;
@@ -235,12 +237,12 @@ export default function Dashboard() {
           {views.map(({ name, icon }) => <button key={name} aria-current={view === name ? "page" : undefined}
             onClick={() => setView(name)}><span aria-hidden="true">{icon}</span>{name}{view === name && <i />}</button>)}
         </nav>
-        <div className="sidebar-bottom"><span className="status-dot" /><div><strong>Local workspace</strong><small>Evidence stays in this browser</small></div></div>
+        <div className="sidebar-bottom"><span className="status-dot" /><div><strong>{view === "Live operations" ? "Gateway workspace" : "Local workspace"}</strong><small>{view === "Live operations" ? "Same-origin access" : "Imported files stay local"}</small></div></div>
       </aside>
       <main>
         <header className="topbar">
           <div className="breadcrumb"><span>Workspace</span><i>/</i><strong>{view}</strong></div>
-          <div className="toolbar">
+          {view !== "Live operations" && <div className="toolbar">
             <Badge tone={demo ? "cyan" : "green"}><span className="status-dot" />{demo ? "Demo evidence" : "Imported evidence"}</Badge>
             {!demo && <button className="text-button" onClick={reset}>Use demo</button>}
             <input type="file" ref={input} accept=".json,.jsonl,.ndjson,application/json" aria-label="Evidence file" hidden onChange={(event) => {
@@ -250,6 +252,7 @@ export default function Dashboard() {
             }} />
             <button className="import-button" onClick={() => input.current?.click()}><span aria-hidden="true">↑</span> Import evidence</button>
           </div>
+          }
         </header>
         <div className="workspace">
           <div className="heading">
@@ -260,6 +263,7 @@ export default function Dashboard() {
               "Risk paths": "Explore direct and model-mediated paths flagged by AgentBound.",
               "Audit trail": "Inspect redacted security decisions and dispatch attempts.",
               Approvals: "Inspect saved reviewer records and their recorded state.",
+              "Live operations": "Connect to this gateway using your operator credential.",
             }[view]}</p>
           </div>
           {message && <div className={`notice ${message.error ? "notice-error" : ""}`} role={message.error ? "alert" : "status"}>
@@ -272,6 +276,7 @@ export default function Dashboard() {
           {(view === "Overview" || view === "Risk paths") && <Findings graph={graph} selected={selected} onSelect={setSelected} />}
           {(view === "Overview" || view === "Audit trail") && <Audit key={view} events={view === "Overview" ? latest : audit} full={view === "Audit trail"} onOpen={() => setView("Audit trail")} />}
           {view === "Approvals" && <Approvals approvals={approvals} />}
+          {view === "Live operations" && <Live />}
           <footer><span>AgentBound</span>{graph && <span>Policy {graph.policy_revision} · Snapshot {graph.snapshot.slice(0, 8)}</span>}</footer>
         </div>
       </main>

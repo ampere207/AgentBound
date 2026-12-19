@@ -121,6 +121,21 @@ func TestApprovalLifecycle(t *testing.T) {
 	}
 
 	id, modified := artifact(), artifact()
+	for _, action := range []string{"reject", "cancel"} {
+		record := requestApproval(id)
+		if action == "cancel" {
+			review("POST", record.ID, reviewer, record.Digest)
+		}
+		req := httptest.NewRequest("POST", "/?action="+action, nil)
+		req.SetPathValue("id", record.ID)
+		req.Header.Set("Authorization", "Bearer "+reviewer)
+		req.Header.Set("If-Match", `"`+record.Digest+`"`)
+		w := httptest.NewRecorder()
+		service.review(w, req)
+		if w.Code != 204 || invoke(id, record.ID).Code != 403 || dispatches.Load() != 0 {
+			t.Fatal(action)
+		}
+	}
 	record := requestApproval(id)
 	if got := review(http.MethodPost, record.ID, token, record.Digest); got.Code != http.StatusUnauthorized {
 		t.Fatalf("agent approved its own request: %d", got.Code)

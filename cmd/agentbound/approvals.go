@@ -45,13 +45,17 @@ type approvalRecord struct {
 }
 
 func (s approvalStore) init(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS agentbound_approvals (
+	_, err := s.db.ExecContext(ctx, `SELECT pg_advisory_xact_lock(594135740); CREATE TABLE IF NOT EXISTS agentbound_approvals (
 		id text PRIMARY KEY,
 		digest text NOT NULL,
 		request jsonb NOT NULL,
 		state text NOT NULL CHECK (state IN ('pending', 'approved', 'consumed')),
 		expires_at timestamptz NOT NULL
-	)`)
+ ); DO $$ BEGIN
+ IF EXISTS (SELECT FROM pg_constraint WHERE conrelid='agentbound_approvals'::regclass AND conname='agentbound_approvals_state_check') THEN
+ ALTER TABLE agentbound_approvals DROP CONSTRAINT agentbound_approvals_state_check,
+ ADD CONSTRAINT review_states CHECK (state IN ('pending','approved','consumed','rejected','cancelled'));
+ END IF; END $$;`)
 	return err
 }
 
@@ -129,7 +133,18 @@ func (s *approvalService) review(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	ok, err := s.store.transition(ctx, id, matches[0][1:65], "pending", "approved")
+	from, to := "pending", "approved"
+	switch r.URL.RawQuery {
+	case "", "action=approve":
+	case "action=reject":
+		to = "rejected"
+	case "action=cancel":
+		from, to = "approved", "cancelled"
+	default:
+		w.WriteHeader(400)
+		return
+	}
+	ok, err := s.store.transition(ctx, id, matches[0][1:65], from, to)
 	switch {
 	case err != nil:
 		w.WriteHeader(http.StatusServiceUnavailable)

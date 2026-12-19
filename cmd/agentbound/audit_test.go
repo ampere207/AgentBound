@@ -92,6 +92,30 @@ func TestAuditLedger(t *testing.T) {
 	if allowed.Code != http.StatusOK || denied.Code != http.StatusForbidden {
 		t.Fatalf("allow=%d deny=%d", allowed.Code, denied.Code)
 	}
+	observer := strings.Repeat("af", 32)
+	t.Setenv("AGENTBOUND_OBSERVER_TOKEN", observer)
+	mux := http.NewServeMux()
+	if err := registerOps(mux, store, nil, nil, rules); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		method, path, secret string
+		status               int
+		expected             string
+	}{
+		{"GET", "snapshot", token, 401, ""},
+		{"GET", "snapshot?period=7d", observer, 200, `"calls":2`},
+		{"POST", "publish", observer, 403, ""},
+		{"POST", "replay", observer, 200, `"matches":true`},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, "/v1/ops/"+tc.path, strings.NewReader(allowed.Header().Get("X-AgentBound-Request-ID")))
+		req.Header.Set("Authorization", "Bearer "+tc.secret)
+		mux.ServeHTTP(w, req)
+		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.expected) {
+			t.Errorf("%s status %d, expected %s", tc.path, w.Code, tc.expected)
+		}
+	}
 	for _, tc := range []struct {
 		response *httptest.ResponseRecorder
 		expected []string

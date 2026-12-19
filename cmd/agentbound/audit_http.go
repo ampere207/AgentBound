@@ -75,14 +75,17 @@ func (a *invocationAudit) record(ctx context.Context, stage string, status int, 
 	}
 	if status == http.StatusOK && (e.Operation == "mcp_call" || e.Operation == "flow_ingest" || e.Operation == "flow_read" || e.Operation == "flow_model") {
 		var metadata struct {
-			Revision string   `json:"revision"`
-			Artifact string   `json:"artifact"`
-			Sources  []string `json:"provenance"`
+			Confidentiality string
+			Integrity       string
+			Revision        string   `json:"revision"`
+			Artifact        string   `json:"artifact"`
+			Sources         []string `json:"provenance"`
 		}
 		if json.Unmarshal(d.Result, &metadata) == nil && isHexSize(metadata.Artifact, 16) {
 			if metadata.Revision != "" {
 				e.ToolRevision = metadata.Revision
 			}
+			e.Confidentiality, e.Integrity = metadata.Confidentiality, metadata.Integrity
 			e.Artifact = a.store.fingerprint("artifact", []byte(metadata.Artifact))
 			for _, source := range metadata.Sources {
 				if _, ok := sourceData(source); ok || strings.HasPrefix(source, "mcp/") || strings.HasPrefix(source, "context/") || source == "agent/task" {
@@ -128,6 +131,12 @@ func auditReview(store *auditStore, service *approvalService) http.HandlerFunc {
 		}
 		if matchesBearer(r, service.reviewer) {
 			a.event.User = "configured_reviewer"
+			switch reason := r.Header.Get("X-Review-Reason"); reason {
+			case "verified", "risk", "withdrawn":
+				a.event.ReviewReason = reason
+			default:
+				a.event.ReviewReason = "unspecified"
+			}
 			if r.Method == http.MethodPost && !a.record(r.Context(), "attempt", 0, decision{Decision: "review"}) {
 				http.Error(w, "audit_unavailable", http.StatusServiceUnavailable)
 				return
@@ -138,6 +147,12 @@ func auditReview(store *auditStore, service *approvalService) http.HandlerFunc {
 		result := decision{Decision: "deny", Reason: "review_rejected"}
 		if b.status == http.StatusNoContent {
 			result = decision{Decision: "allow", Reason: "approval_granted"}
+			switch r.URL.RawQuery {
+			case "action=reject":
+				result.Reason = "approval_rejected"
+			case "action=cancel":
+				result.Reason = "approval_cancelled"
+			}
 		} else if b.status == http.StatusOK {
 			result = decision{Decision: "allow", Reason: "approval_inspected"}
 		} else if b.status >= 500 {

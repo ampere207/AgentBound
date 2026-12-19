@@ -21,8 +21,15 @@ type auditStore struct {
 }
 
 type auditEvent struct {
-	Tenant string `json:"tenant,omitempty"`
-	Task   string `json:"task,omitempty"`
+	PolicyUS        int64  `json:"policy_us,omitempty"`
+	Gate            string `json:"gate,omitempty"`
+	SessionMatch    bool   `json:"session_match,omitempty"`
+	Scoped          bool   `json:"scoped,omitempty"`
+	Confidentiality string `json:"confidentiality,omitempty"`
+	Integrity       string `json:"integrity,omitempty"`
+	ReviewReason    string `json:"review_reason,omitempty"`
+	Tenant          string `json:"tenant,omitempty"`
+	Task            string `json:"task,omitempty"`
 
 	RequestID      string   `json:"request_id"`
 	At             string   `json:"at"`

@@ -88,7 +88,23 @@ func invokeTool(auth verifier, rules policy, approvals *approvalService, audit *
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), budget)
 		defer cancel()
+		started := time.Now()
 		evaluated, err := rules.evaluate(ctx, claims, sessions[0], p)
+		elapsed := time.Since(started)
+		observePolicy(ctx, elapsed, evaluated.Decision)
+		if a != nil && err == nil {
+			a.event.PolicyUS = max(1, elapsed.Microseconds())
+			a.event.SessionMatch = claims.Session == sessions[0]
+			for _, s := range claims.Scopes {
+				if s.Tool == p.Tool && s.Resource == p.Arguments.Resource {
+					a.event.Scoped = true
+					if p.Tool == "mcp_call" {
+						a.event.Resource = s.Resource
+					}
+				}
+			}
+			a.event.Gate = evaluated.Decision
+		}
 		if err != nil {
 			respond(http.StatusServiceUnavailable, decision{Decision: "deny", Reason: "policy_unavailable", PolicyRevision: policyRevision})
 			return
@@ -414,7 +430,14 @@ func main() {
 	if proxy != nil {
 		mux.HandleFunc("POST /mcp", proxy.handler(auth, rules, invoke))
 	}
-	srv := &http.Server{Addr: addr, Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 100 * time.Second, IdleTimeout: 30 * time.Second}
+	if err := registerOps(mux, audit, approvals, proxy, rules); err != nil {
+		log.Fatal(err)
+	}
+	handler, err := telemetry(mux)
+	if err != nil {
+		log.Fatal("telemetry configuration failed")
+	}
+	srv := &http.Server{Addr: addr, Handler: handler, ReadTimeout: 5 * time.Second, WriteTimeout: 100 * time.Second, IdleTimeout: 30 * time.Second}
 	log.Printf("AgentBound listening on %s", addr)
 	log.Fatal(srv.ListenAndServe())
 }

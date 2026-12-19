@@ -41,3 +41,18 @@ Handoffs describe proposed same-tenant transfers for analysis. They confer no ex
 Run `go build -o /tmp/agentbound ./cmd/agentbound` and `PYTHONPATH=sdk/python python3 scripts/verify-agent.py /tmp/agentbound` from the repository root for an isolated loopback check of registered stdio MCP, the inference client and role policy. It uses a synthetic provider and temporary test credentials.
 
 To allow autonomous retrieval, add `"agent_reads":{"fixture_read":{"resource":"public/welcome"}}` to the docs registry entry. Only opt in reviewed read-only operations. The model selects the namespaced resource through flow_read. Arguments come from the operator configuration and cannot be changed by the model. Each read re-enters normal invocation with the originating credential and creates an untrusted parent artifact. Require the corresponding mcp_call grant, role arguments and provider clearance. The selection of a tool can itself reveal information, so expose only destinations trusted for the task.
+
+## Live operations
+
+Build the static console with Node 24 using `cd dashboard && npm ci && npm run build`. Set `AGENTBOUND_DASHBOARD_DIR` to the absolute path of the trusted dashboard/out directory on the gateway and enable PostgreSQL audit. Serve the operator origin only through loopback or a trusted HTTPS reverse proxy. Restrict /v1/ops/ and /v1/approvals/ to a management network. The public static shell has no embedded credentials. Use **Live operations** with one distinct 32-byte random hex token per role.
+
+| Gateway setting | Authority |
+| --- | --- |
+| AGENTBOUND_OBSERVER_TOKEN | Read redacted ledger records, export the latest 200 events, verify a trusted checkpoint, replay embedded policy and view 24-hour or seven-day statistics |
+| AGENTBOUND_REVIEWER_TOKEN | Inspect approval bindings and submit digest-conditional decisions. POST with no query approves for SDK compatibility. Use ?action=reject while pending or ?action=cancel after approval and before consumption |
+| AGENTBOUND_TOOL_ADMIN_TOKEN | Inspect pins and quarantine markers. Reapprove only when the configured digest matches live discovery |
+| AGENTBOUND_POLICY_ADMIN_TOKEN | Replace AGENTBOUND_ACCESS_POLICY with validated JSON using the active revision as precondition. Use a single publishing gateway and an operator-owned writable directory. Retain prior reviewed files externally and publish a previous file to roll back |
+
+Polling runs every four seconds. The view clears on connection failure. Counts cover invocation outcomes including failed requests. Latency measures policy evaluation only. Inspect status as well as decision since an allowed call may fail downstream. Search by approval or artifact fingerprint to correlate related events. Replay reconstructs the embedded Rego gate from authenticated scope and session matches. Missing facts, managed access overlays and unavailable revisions are reported as unverifiable. It never replays inference, effects or approval consumption. Verify the ledger against an independent anchor before relying on its facts. The reviewer token identifies a single configured reviewer. Keep it separate from agent and issuer environments.
+
+Set OTEL_EXPORTER_OTLP_ENDPOINT and OTEL_SERVICE_NAME=agentbound for OTLP HTTP traces and duration histograms. Use an isolated collector with TLS. Route groups, status codes, policy decisions and elapsed time are exported. Readiness traffic reflects dependency failures. Telemetry loss does not authorize actions or replace durable audit.

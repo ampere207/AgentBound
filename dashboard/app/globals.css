@@ -149,3 +149,11 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8p
   .badge { font-size: 10px; }
   td, th { padding-inline: 10px; }
 }
+.live { padding: 20px; overflow-wrap: anywhere; line-height: 1.7; }
+.live h2 { margin: 24px 0 12px; }
+.live button,.live input,.live textarea,.live select { background: #102535; border: 1px solid #335768; border-radius: 6px; color: #defafa; padding: 9px; margin: 6px 8px 6px 0; max-width: 100%; }
+.live button:hover,.live a { color: var(--accent); }
+.live pre { white-space: pre-wrap; background: #091423; padding: 12px; }
+.live details { border-top: 1px solid #223247; padding: 10px 0; }
+.live summary { cursor: pointer; }
+.live textarea { display: block; width: 100%; min-height: 100px; }
