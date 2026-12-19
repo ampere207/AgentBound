@@ -14,3 +14,5 @@ AgentBound assumes that the model, agent proposals, external documents and MCP t
 The guarantees apply to mediated actions in the configured environment. Sending model context to a hosted provider is itself a data transfer and requires an authorized destination. With opaque inference, provenance is conservative and may block legitimate actions. Declassification requires an explicit trusted policy path.
 
 The initial scope excludes model weight poisoning, adversarial training, hallucinations, harmful text generation, compromised gateway administrators and covert channels outside mediated operations.
+
+The configured chat provider receives public task instructions and only artifacts within its operator-assigned clearance. Treat the provider as an authorized data processor with untrusted outputs. The gateway owns the transient conversation, accepts one structured read per turn and denies unsupported calls. Never place protected data in the free-form task.

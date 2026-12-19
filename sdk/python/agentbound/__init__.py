@@ -94,3 +94,9 @@ class AgentBoundClient:
             if not isinstance(result.get("result"), dict):
                 raise InvocationError(response.status, "invalid_response")
             return result["result"]
+
+    def run_agent(self, task: str, inputs: list[str] | None = None) -> dict:
+        """Run a public instruction with optional protected context handles."""
+        return self.invoke("flow_model", {
+            "resource": "model/agent", "task": task, "inputs": inputs or [],
+        })

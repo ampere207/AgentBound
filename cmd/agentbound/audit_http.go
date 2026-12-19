@@ -39,7 +39,7 @@ func (a *invocationAudit) bind(claims delegation, p proposal, pin string, approv
 	}
 	switch p.Arguments.Resource {
 	case "public/welcome", "fixture/customer", "fixture/public", "fixture/external-note",
-		"model/local", "sink/internal", "sink/external", "sink/trusted", "sink/reviewed":
+		"model/local", "model/agent", "sink/internal", "sink/external", "sink/trusted", "sink/reviewed":
 		a.event.Resource = p.Arguments.Resource
 	}
 	switch {

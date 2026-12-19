@@ -18,7 +18,7 @@ decision := {"effect": "deny", "reason": "session_mismatch"} if {
 
 flow_resources := {
 	"flow_read": {"fixture/customer", "fixture/public", "fixture/external-note"},
-	"flow_model": {"model/local"},
+	"flow_model": {"model/local","model/agent"},
 	"flow_deliver": {"sink/internal", "sink/external", "sink/trusted"},
 }
 

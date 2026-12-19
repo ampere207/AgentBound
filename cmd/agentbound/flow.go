@@ -45,6 +45,7 @@ type storedFlowData struct {
 }
 
 type flowRuntime struct {
+	inference *inference
 	artifacts artifactStore
 	model     func(context.Context, []string) (string, error)
 	deliver   func(context.Context, string, string) error
@@ -121,6 +122,9 @@ func (f *flowRuntime) execute(ctx context.Context, claims delegation, p proposal
 		}
 		return f.store(ctx, owner, now, claims.ExpiresAt, data)
 	case "flow_model":
+		if args.Resource == "model/agent" {
+			return f.inference.run(ctx, f, claims, args)
+		}
 		if args.Resource != "model/local" || len(args.Inputs) == 0 {
 			return nil, errFlowInput
 		}

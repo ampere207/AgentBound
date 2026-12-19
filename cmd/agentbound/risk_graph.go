@@ -89,7 +89,7 @@ func projectCapabilities(ctx context.Context, rules policy, profile graphProfile
 			}
 			node.Kind, node.Confidentiality, node.Integrity = "source", data.secrecy, data.integrity
 		case "flow_model":
-			if scope.Resource != "model/local" {
+			if scope.Resource != "model/local" && scope.Resource != "model/agent" {
 				return nil, nil, errors.New("policy model lacks flow metadata")
 			}
 			node.Kind = "model"

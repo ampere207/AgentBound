@@ -16,6 +16,7 @@ import (
 )
 
 type arguments struct {
+	Task     string   `json:"task,omitempty"`
 	Resource string   `json:"resource"`
 	Inputs   []string `json:"inputs,omitempty"`
 }
@@ -80,7 +81,11 @@ func invokeTool(auth verifier, rules policy, approvals *approvalService, audit *
 		}
 		approvalIDs := r.Header.Values("X-AgentBound-Approval")
 		a.bind(claims, p, pin, approvalIDs)
-		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		budget := 3 * time.Second
+		if p.Tool == "flow_model" && p.Arguments.Resource == "model/agent" {
+			budget = 90 * time.Second
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), budget)
 		defer cancel()
 		evaluated, err := rules.evaluate(ctx, claims, sessions[0], p)
 		if err != nil {
@@ -150,6 +155,7 @@ func readProposal(d *json.Decoder) (proposal, error) {
 		"arguments": func() error {
 			return readObject(d, map[string]func() error{
 				"resource": func() error { return d.Decode(&p.Arguments.Resource) },
+				"task":     func() error { return d.Decode(&p.Arguments.Task) },
 				"inputs":   func() error { return d.Decode(&p.Arguments.Inputs) },
 			})
 		},
@@ -157,7 +163,7 @@ func readProposal(d *json.Decoder) (proposal, error) {
 	if err != nil {
 		return p, err
 	}
-	if _, err := d.Token(); err != io.EOF || p.Tool == "" || p.Arguments.Resource == "" {
+	if _, err := d.Token(); err != io.EOF || p.Tool == "" || p.Arguments.Resource == "" || (p.Arguments.Task != "" && (p.Tool != "flow_model" || p.Arguments.Resource != "model/agent")) {
 		return p, errors.New("invalid proposal")
 	}
 	return p, nil
@@ -325,6 +331,10 @@ func main() {
 			log.Fatal("could not initialize audit database")
 		}
 	}
+	flows.inference, err = configuredInference(rules, audit)
+	if err != nil {
+		log.Fatal(err)
+	}
 	mux := http.NewServeMux()
 	var checks []func(context.Context) error
 	if sharedArtifacts != nil {
@@ -353,7 +363,7 @@ func main() {
 		}
 		return executeFixture(ctx, executable, registry, p)
 	}))
-	srv := &http.Server{Addr: addr, Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 8 * time.Second, IdleTimeout: 30 * time.Second}
+	srv := &http.Server{Addr: addr, Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 100 * time.Second, IdleTimeout: 30 * time.Second}
 	log.Printf("AgentBound listening on %s", addr)
 	log.Fatal(srv.ListenAndServe())
 }
