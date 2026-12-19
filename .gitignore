@@ -13,3 +13,6 @@ sdk/python/dist/
 /dashboard/*.tsbuildinfo
 /dashboard/test-results/
 /dashboard/playwright-report/
+
+# Private learning notes
+/docs/study notes/
