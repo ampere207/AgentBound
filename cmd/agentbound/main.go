@@ -365,7 +365,7 @@ func main() {
 			log.Fatal("could not initialize audit database")
 		}
 	}
-	flows.inference, err = configuredInference(rules, audit)
+	flows.inference, err = configuredInference(rules)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -407,7 +407,10 @@ func main() {
 		}
 		return executeFixture(ctx, executable, registry, p)
 	})
-	mux.HandleFunc("POST /v1/invoke", invoke)
+	mux.HandleFunc("POST /v1/invoke", func(w http.ResponseWriter, r *http.Request) {
+		inner := &agentInvocation{proxy: proxy, request: r, invoke: invoke}
+		invoke(w, r.WithContext(context.WithValue(r.Context(), invocationKey{}, inner)))
+	})
 	if proxy != nil {
 		mux.HandleFunc("POST /mcp", proxy.handler(auth, rules, invoke))
 	}

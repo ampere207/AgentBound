@@ -8,7 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
+
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,13 +19,14 @@ import (
 )
 
 type mcpServer struct {
-	Labels    map[string]confidentiality `json:"labels,omitempty"`
-	Name      string                     `json:"name"`
-	URL       string                     `json:"url"`
-	TokenEnv  string                     `json:"token_env"`
-	Command   []string                   `json:"command"`
-	Pins      map[string]string          `json:"pins"`
-	transport *httpMCP
+	AgentReads map[string]map[string]any  `json:"agent_reads,omitempty"`
+	Labels     map[string]confidentiality `json:"labels,omitempty"`
+	Name       string                     `json:"name"`
+	URL        string                     `json:"url"`
+	TokenEnv   string                     `json:"token_env"`
+	Command    []string                   `json:"command"`
+	Pins       map[string]string          `json:"pins"`
+	transport  *httpMCP
 }
 type mcpProxy struct {
 	Servers map[string]*mcpServer `json:"servers"`
@@ -65,6 +66,11 @@ func loadProxy(path string) (*mcpProxy, error) {
 	for id, s := range p.Servers {
 		if s == nil || !profileName.MatchString(id) || strings.Contains(id, "__") || s.Name == "" || len(s.Pins) == 0 {
 			return nil, errCatalog
+		}
+		for name, params := range s.AgentReads {
+			if s.Pins[name] == "" || params == nil {
+				return nil, errCatalog
+			}
 		}
 		for name, v := range s.Labels {
 			if s.Pins[name] == "" || v < public || v > restricted {
@@ -331,13 +337,13 @@ func (p *mcpProxy) handler(auth verifier, rules policy, invoke http.Handler) htt
 			request := r.Clone(ctx)
 			request.Body = io.NopCloser(bytes.NewReader(body))
 			request.Header.Set("Content-Type", "application/json")
-			out := httptest.NewRecorder()
+			out := &reviewBuffer{header: http.Header{}, status: 200}
 			invoke.ServeHTTP(out, request)
 			if id := out.Header().Get("X-AgentBound-Request-ID"); id != "" {
 				w.Header().Set("X-AgentBound-Request-ID", id)
 			}
 			var d decision
-			if json.Unmarshal(out.Body.Bytes(), &d) != nil || out.Code != 200 || d.Decision != "allow" {
+			if json.Unmarshal(out.body.Bytes(), &d) != nil || out.status != 200 || d.Decision != "allow" {
 				answer["error"] = rpcError{Code: -32001, Message: "operation denied or unavailable"}
 			} else {
 				answer["result"] = map[string]any{"content": []any{map[string]string{"type": "text", "text": string(d.Result)}}, "structuredContent": d.Result}

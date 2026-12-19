@@ -49,7 +49,7 @@ func buildReport(ctx context.Context, profile graphProfile) (graphReport, error)
 	if e != nil {
 		return r, e
 	}
-	model, e := configuredInference(rules, nil)
+	model, e := configuredInference(rules)
 	if e != nil {
 		return r, e
 	}

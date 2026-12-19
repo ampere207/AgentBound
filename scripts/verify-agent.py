@@ -26,10 +26,21 @@ class Provider(BaseHTTPRequestHandler):
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         assert self.headers["Authorization"] == "Bearer synthetic-provider"
         assert "Synthetic fixture result" in payload["messages"][2]["content"]
+        if len(payload["messages"]) == 3:
+            args = {"resource": "docs__fixture_read"}
+            if payload["messages"][1]["content"] == "invalid":
+                args["params"] = {"resource": "private"}
+            call = {"id": "read1", "type": "function", "function": {
+                "name": "flow_read", "arguments": json.dumps(args)}}
+            response = {"finish_reason": "tool_calls", "message": {
+                "role": "assistant", "tool_calls": [call]}}
+        else:
+            assert payload["messages"][-1]["role"] == "tool"
+            assert "Synthetic fixture result" in payload["messages"][-1]["content"]
+            response = {"finish_reason": "stop", "message": {
+                "role": "assistant", "content": "synthetic answer"}}
         Provider.calls += 1
-        body = json.dumps({"choices": [{"finish_reason": "stop", "message": {
-            "role": "assistant", "content": "synthetic answer"
-        }}]}).encode()
+        body = json.dumps({"choices": [response]}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -59,6 +70,7 @@ def check(binary, folder, port):
     registry = Path(folder) / "registry.json"
     registry.write_text(json.dumps({"state": folder, "servers": {"docs": {
         "name": "agentbound-fixture", "command": [binary, "fixture"],
+        "agent_reads": {"fixture_read": {"resource": "public/welcome"}},
         "pins": {"fixture_read": "f692fdb7a886522780203e825e0ff6c61a23be96511bcc59b48bef556ec6b08d"}
     }}}))
     key = secrets.token_bytes(32)
@@ -99,7 +111,7 @@ def check(binary, folder, port):
         tool = rpc("tools/call", dict(name="docs__fixture_read", arguments={"resource": "public/welcome"}))
         assert "Synthetic fixture result" not in json.dumps(tool)
         result = client.run_agent("summarize", [tool["structuredContent"]["artifact"]])
-        assert Provider.calls == 1 and result["integrity"] == "untrusted"
+        assert Provider.calls == 2 and len(result["parents"]) == 2 and result["integrity"] == "untrusted"
         assert "mcp/docs__fixture_read" in result["provenance"]
         assert result["confidentiality"] == "confidential"
         args = {"resource": "sink/internal", "inputs": [result["artifact"]]}
@@ -111,6 +123,12 @@ def check(binary, folder, port):
             assert exc.status == 403 and exc.reason == "access_policy"
         else:
             raise AssertionError("ungranted destination reached")
+        try:
+            client.run_agent("invalid", [tool["structuredContent"]["artifact"]])
+        except InvocationError as exc:
+            assert exc.status == 400 and Provider.calls == 3
+        else:
+            raise AssertionError("agent changed operator-owned arguments")
         print("Protected MCP, model context and managed access smoke passed")
     finally:
         gateway.terminate()
