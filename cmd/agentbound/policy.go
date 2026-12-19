@@ -12,7 +12,7 @@ import (
 //go:embed policy.rego
 var policyModule string
 
-const policyRevision = "agent-v6"
+const policyRevision = "agent-v7"
 
 type policy struct {
 	query rego.PreparedEvalQuery

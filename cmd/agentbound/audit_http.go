@@ -32,7 +32,7 @@ func (a *invocationAudit) bind(claims delegation, p proposal, pin string, approv
 	}
 	a.event.Issuer, a.event.Agent, a.event.User, a.event.Session = claims.Issuer, claims.Agent, claims.User, claims.Session
 	switch p.Tool {
-	case "fixture_read", "flow_read", "flow_model", "flow_deliver":
+	case "mcp_call", "fixture_read", "flow_read", "flow_model", "flow_deliver":
 		a.event.Operation = p.Tool
 	default:
 		a.event.Operation = "unknown_tool"

@@ -16,9 +16,10 @@ import (
 )
 
 type arguments struct {
-	Task     string   `json:"task,omitempty"`
-	Resource string   `json:"resource"`
-	Inputs   []string `json:"inputs,omitempty"`
+	Params   map[string]any `json:"params,omitzero"`
+	Task     string         `json:"task,omitempty"`
+	Resource string         `json:"resource"`
+	Inputs   []string       `json:"inputs,omitempty"`
 }
 
 type proposal struct {
@@ -155,13 +156,23 @@ func readProposal(d *json.Decoder) (proposal, error) {
 		"arguments": func() error {
 			return readObject(d, map[string]func() error{
 				"resource": func() error { return d.Decode(&p.Arguments.Resource) },
-				"task":     func() error { return d.Decode(&p.Arguments.Task) },
-				"inputs":   func() error { return d.Decode(&p.Arguments.Inputs) },
+				"params": func() error {
+					var raw json.RawMessage
+					if e := d.Decode(&raw); e != nil {
+						return e
+					}
+					return strictDecode(raw, &p.Arguments.Params)
+				},
+				"task":   func() error { return d.Decode(&p.Arguments.Task) },
+				"inputs": func() error { return d.Decode(&p.Arguments.Inputs) },
 			})
 		},
 	})
 	if err != nil {
 		return p, err
+	}
+	if (p.Tool == "mcp_call") != (p.Arguments.Params != nil) || (p.Tool == "mcp_call" && len(p.Arguments.Inputs) != 0) {
+		return p, errToolArguments
 	}
 	if _, err := d.Token(); err != io.EOF || p.Tool == "" || p.Arguments.Resource == "" || (p.Arguments.Task != "" && (p.Tool != "flow_model" || p.Arguments.Resource != "model/agent")) {
 		return p, errors.New("invalid proposal")
@@ -201,6 +212,18 @@ func listenAddress(fallback string) string {
 }
 
 func main() {
+	if len(os.Args) == 4 && os.Args[1] == "mcp-reapprove" {
+		proxy, e := loadProxy(os.Getenv("AGENTBOUND_MCP_REGISTRY"))
+		if e != nil {
+			log.Fatal(e)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if e = proxy.reapprove(ctx, os.Args[2], os.Args[3]); e != nil {
+			log.Fatal(e)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "mcp-fixture" {
 		token := os.Getenv("AGENTBOUND_MCP_HTTP_TOKEN")
 		if !isHexSize(token, 32) {
@@ -248,12 +271,16 @@ func main() {
 		srv := &http.Server{Addr: addr, Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second}
 		log.Fatal(srv.ListenAndServe())
 	}
-	if len(os.Args) == 2 && os.Args[1] == "tool-pin" {
+	if (len(os.Args) == 2 || len(os.Args) == 3) && os.Args[1] == "tool-pin" {
+		name := "fixture_read"
+		if len(os.Args) == 3 {
+			name = os.Args[2]
+		}
 		definition, err := io.ReadAll(io.LimitReader(os.Stdin, 65537))
 		if err != nil || len(definition) > 65536 {
 			log.Fatal("could not read tool definition within size limit")
 		}
-		pin, schema, err := toolDefinition(definition, "fixture_read")
+		pin, schema, err := toolDefinition(definition, name)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -351,7 +378,14 @@ func main() {
 		mux.HandleFunc("GET /v1/approvals/{id}", auditReview(audit, approvals))
 		mux.HandleFunc("POST /v1/approvals/{id}", auditReview(audit, approvals))
 	}
-	mux.HandleFunc("POST /v1/invoke", invokeTool(auth, rules, approvals, audit, registry.pin, func(ctx context.Context, claims delegation, p proposal) (json.RawMessage, error) {
+	proxy, err := loadProxy(os.Getenv("AGENTBOUND_MCP_REGISTRY"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	invoke := invokeTool(auth, rules, approvals, audit, registry.pin, func(ctx context.Context, claims delegation, p proposal) (json.RawMessage, error) {
+		if p.Tool == "mcp_call" {
+			return proxy.call(ctx, p.Arguments)
+		}
 		if p.Tool != "fixture_read" {
 			return flows.execute(ctx, claims, p)
 		}
@@ -362,7 +396,11 @@ func main() {
 			return transport.execute(ctx, registry, p)
 		}
 		return executeFixture(ctx, executable, registry, p)
-	}))
+	})
+	mux.HandleFunc("POST /v1/invoke", invoke)
+	if proxy != nil {
+		mux.HandleFunc("POST /mcp", proxy.handler(auth, rules, invoke))
+	}
 	srv := &http.Server{Addr: addr, Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 100 * time.Second, IdleTimeout: 30 * time.Second}
 	log.Printf("AgentBound listening on %s", addr)
 	log.Fatal(srv.ListenAndServe())

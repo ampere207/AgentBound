@@ -9,3 +9,13 @@
 ### Protected agent inference
 
 Configure the gateway with AGENTBOUND_MODEL_URL (full OpenAI-compatible chat completions endpoint, HTTPS or loopback), AGENTBOUND_MODEL_NAME and AGENTBOUND_MODEL_TOKEN. AGENTBOUND_MODEL_CLEARANCE defaults to public. Raise to internal or confidential only for an authorized provider. Grant flow_model on model/agent plus explicit flow_read scopes. Use a Python client timeout of 95 seconds and call `client.run_agent("Summarize the permitted sources", [handle])`. Only public instructions belong in task. Pass protected context by handle. The gateway performs at most four scoped reads and five inference turns. Provider credentials stay server-side. Results are untrusted artifacts. Use a separate provider without hidden conversation state. The deterministic model/local is unchanged.
+
+### MCP proxy
+
+Set AGENTBOUND_MCP_REGISTRY to a trusted JSON file. Example for a reviewed public read service:
+
+```json
+{"state":"/var/lib/agentbound/mcp","servers":{"docs":{"name":"agentbound-fixture","url":"http://127.0.0.1:8082/mcp","token_env":"DOCS_TOKEN","pins":{"fixture_read":"f692fdb7a886522780203e825e0ff6c61a23be96511bcc59b48bef556ec6b08d"}}}}
+```
+
+Supply a separate 32-byte hex bearer secret per HTTP server, or replace url and token_env with command (an argv array starting with an approved absolute executable). Register only trusted constrained tools. Grant mcp_call on docs__fixture_read. Send authenticated JSON-RPC POSTs to /mcp with the delegation and X-AgentBound-Session. Discovery exposes scoped pinned tools only. The generic invoke form uses resource and params. The proxy handles stateless JSON and newline stdio. Use a protected durable writable state directory shared by replicas. Review changed definitions offline with `agentbound tool-pin NAME < definition.json`, deploy the reviewed pins and run `agentbound mcp-reapprove docs__fixture_read DIGEST` as the registry administrator. It checks the live definition before clearing the quarantine marker.

@@ -16,3 +16,5 @@ The guarantees apply to mediated actions in the configured environment. Sending 
 The initial scope excludes model weight poisoning, adversarial training, hallucinations, harmful text generation, compromised gateway administrators and covert channels outside mediated operations.
 
 The configured chat provider receives public task instructions and only artifacts within its operator-assigned clearance. Treat the provider as an authorized data processor with untrusted outputs. The gateway owns the transient conversation, accepts one structured read per turn and denies unsupported calls. Never place protected data in the free-form task.
+
+The registry file, quarantine directory and operator account are trusted. A local stdio command runs under the gateway OS identity with an empty environment. Use isolated servers for third-party code. Restrict the service account of each registered tool. Pinning checks advertised contracts, not the safety of a service or its output.
