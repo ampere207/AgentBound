@@ -41,6 +41,10 @@ jobs:
           (cd "$RUNNER_TEMP/release" && sha256sum -c SHA256SUMS)
           "$RUNNER_TEMP/release/agentbound-linux-arm64" --version
           python3 -m pip install --no-deps --target "$RUNNER_TEMP/installed-sdk" "$RUNNER_TEMP"/release/*.whl
+      - name: Verify registered MCP to protected agent inference and managed access
+        run: python3 scripts/verify-agent.py "$RUNNER_TEMP/release/agentbound-linux-arm64"
+        env:
+          PYTHONPATH: ${{ runner.temp }}/installed-sdk
       - run: bash scripts/verify-compose.sh
         env:
           AGENTBOUND_SDK_PATH: ${{ runner.temp }}/installed-sdk

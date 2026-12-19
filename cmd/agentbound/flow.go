@@ -186,8 +186,7 @@ func (f *flowRuntime) prepareDelivery(ctx context.Context, claims delegation, ar
 	if data.integrity < minimumIntegrity {
 		return flowData{}, &flowDenial{http.StatusForbidden, "flow_integrity"}
 	}
-	data.parents = slices.Clone(args.Inputs)
-	data.revision = "model/local"
+	data.parents = decisionInputs(args.Inputs, claims.Context)
 	data.text = texts[0]
 	return data, nil
 }

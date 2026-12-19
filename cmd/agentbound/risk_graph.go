@@ -12,11 +12,21 @@ import (
 )
 
 type graphProfile struct {
-	Agent  string       `json:"agent"`
-	Scopes []capability `json:"scopes"`
+	User     string         `json:"user,omitempty"`
+	Tenant   string         `json:"tenant,omitempty"`
+	Task     string         `json:"task,omitempty"`
+	Peers    []graphProfile `json:"peers,omitempty"`
+	Handoffs []handoff      `json:"handoffs,omitempty"`
+	Agent    string         `json:"agent"`
+	Scopes   []capability   `json:"scopes"`
 }
 
 type graphNode struct {
+	Agent           string          `json:"agent"`
+	User            string          `json:"user"`
+	Tenant          string          `json:"tenant"`
+	Task            string          `json:"task"`
+	Pin             string          `json:"pin"`
 	Tool            string          `json:"tool"`
 	Resource        string          `json:"resource"`
 	Kind            string          `json:"kind"`
@@ -31,6 +41,7 @@ type graphEdge struct {
 }
 
 type graphFinding struct {
+	Handoff  bool     `json:"handoff,omitempty"`
 	Path     []string `json:"path"`
 	Tools    []string `json:"tools"`
 	Controls []string `json:"controls"`
@@ -54,16 +65,24 @@ func readGraphProfile(in io.Reader) (graphProfile, error) {
 		len(profile.Scopes) == 0 || len(profile.Scopes) > 64 {
 		return profile, errors.New("expected a profile name and 1 to 64 explicit scopes")
 	}
-	for _, scope := range profile.Scopes {
-		if len(scope.Tool) == 0 || len(scope.Tool) > 64 || len(scope.Resource) == 0 || len(scope.Resource) > 128 {
-			return profile, errors.New("invalid graph scope")
+	if len(profile.Peers) > 15 {
+		return profile, errors.New("too many peers")
+	}
+	for i, a := range append([]graphProfile{profile}, profile.Peers...) {
+		if !profileName.MatchString(a.Agent) || len(a.Scopes) < 1 || len(a.Scopes) > 64 || (i > 0 && (len(a.Peers) > 0 || len(a.Handoffs) > 0)) {
+			return profile, errors.New("invalid peer")
+		}
+		for _, scope := range a.Scopes {
+			if len(scope.Tool) == 0 || len(scope.Tool) > 64 || len(scope.Resource) == 0 || len(scope.Resource) > 128 {
+				return profile, errors.New("invalid graph scope")
+			}
 		}
 	}
 	return profile, nil
 }
 
 func projectCapabilities(ctx context.Context, rules policy, profile graphProfile) ([]graphNode, []graphEdge, error) {
-	claims := delegation{Agent: profile.Agent, Session: "graph-analysis", Scopes: profile.Scopes}
+	claims := profile.claims()
 	nodes, edges := []graphNode{}, []graphEdge{}
 	seen := make(map[capability]bool)
 	for _, scope := range profile.Scopes {
@@ -82,6 +101,8 @@ func projectCapabilities(ctx context.Context, rules policy, profile graphProfile
 		}
 		node := graphNode{Tool: scope.Tool, Resource: scope.Resource, Effect: d.Decision, Kind: "tool"}
 		switch scope.Tool {
+		case "flow_ingest":
+			node.Kind, node.Confidentiality, node.Integrity = "source", confidential, untrusted
 		case "flow_read":
 			data, ok := sourceData(scope.Resource)
 			if !ok {
@@ -114,35 +135,33 @@ func projectCapabilities(ctx context.Context, rules policy, profile graphProfile
 }
 
 const writeGraph = `
-CREATE (snapshot:AgentBoundSnapshot {id:$id, agent:$agent, policy_revision:$revision})
+CREATE (snapshot:AgentBoundSnapshot {id:$id, agent:$agent, policy_revision:$revision, truncated:$truncated})
 FOREACH (item IN $nodes |
-  CREATE (snapshot)-[:HAS_CAPABILITY]->(:AgentBoundCapability {
-    snapshot:$id, tool:item.tool, resource:item.resource, kind:item.kind,
+  MERGE (principal:AgentBoundPrincipal {snapshot:$id, agent:item.agent, tenant:item.tenant, user:item.user, task:item.task})
+  MERGE (snapshot)-[:INCLUDES]->(principal)
+  CREATE (snapshot)-[:HAS_CAPABILITY]->(cap:AgentBoundCapability {
+    snapshot:$id, agent:item.agent, tenant:item.tenant, principal:item.user, task:item.task, pin:item.pin, tool:item.tool, resource:item.resource, kind:item.kind,
     effect:item.effect, confidentiality:item.confidentiality, integrity:item.integrity
   })
+  CREATE (principal)-[:MAY_INVOKE]->(cap)
 )
 WITH snapshot
 UNWIND $edges AS edge
 MATCH (snapshot)-[:HAS_CAPABILITY]->(a:AgentBoundCapability {resource:edge.from}),
       (snapshot)-[:HAS_CAPABILITY]->(b:AgentBoundCapability {resource:edge.to})
-CREATE (a)-[:MAY_FLOW_TO]->(b)
-`
-
-const findGraphRisks = `
-MATCH (snapshot:AgentBoundSnapshot {id:$id})-[:HAS_CAPABILITY]->(src:AgentBoundCapability {kind:'source'})
-MATCH path = (src)-[:MAY_FLOW_TO*1..2]->(sink:AgentBoundCapability {kind:'sink', snapshot:$id})
-WHERE src.confidentiality > sink.confidentiality OR src.integrity < sink.integrity
-RETURN [n IN nodes(path) | n.resource] AS path,
-       [n IN nodes(path) | n.tool] AS tools,
-       (CASE WHEN src.confidentiality > sink.confidentiality THEN ['flow_confidentiality'] ELSE [] END +
-        CASE WHEN src.integrity < sink.integrity THEN ['flow_integrity'] ELSE [] END) AS controls,
-       sink.effect = 'require_approval' AS approval
-ORDER BY path
+CREATE (a)-[:MAY_FLOW_TO {proposed_handoff: a.agent <> b.agent}]->(b)
 `
 
 func runRiskGraph(args []string, out io.Writer) error {
+	if len(args) == 3 && args[0] == "diff" {
+		return compareReports(args[1:], out)
+	}
+	local := len(args) == 2 && args[0] == "--local"
+	if local {
+		args = args[1:]
+	}
 	if len(args) != 1 {
-		return errors.New("usage: agentbound graph profile.json")
+		return errors.New("usage: agentbound graph [--local] profile.json | graph diff before.json after.json")
 	}
 	file, err := os.Open(args[0])
 	if err != nil {
@@ -155,6 +174,9 @@ func runRiskGraph(args []string, out io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	if local {
+		return analyzeRiskGraph(ctx, graphClient{}, profile, out)
+	}
 	db, err := newGraphClient(os.Getenv("AGENTBOUND_NEO4J_URL"), os.Getenv("AGENTBOUND_NEO4J_PASSWORD"))
 	if err != nil {
 		return err
@@ -163,42 +185,14 @@ func runRiskGraph(args []string, out io.Writer) error {
 }
 
 func analyzeRiskGraph(ctx context.Context, db graphClient, profile graphProfile, out io.Writer) error {
-	rules, err := newPolicy(ctx)
+	report, err := buildReport(ctx, profile)
 	if err != nil {
 		return err
 	}
-	nodes, edges, err := projectCapabilities(ctx, rules, profile)
-	if err != nil {
-		return err
-	}
-	id, err := randomAuditID()
-	if err != nil {
-		return err
-	}
-	if _, err := db.query(ctx, writeGraph, map[string]any{
-		"id": id, "agent": profile.Agent, "revision": policyRevision, "nodes": nodes, "edges": edges,
-	}); err != nil {
-		return err
-	}
-	rows, err := db.query(ctx, findGraphRisks, map[string]any{"id": id})
-	if err != nil {
-		return err
-	}
-	findings := make([]graphFinding, 0, len(rows))
-	for _, row := range rows {
-		var finding graphFinding
-		if len(row) != 4 || json.Unmarshal(row[0], &finding.Path) != nil ||
-			json.Unmarshal(row[1], &finding.Tools) != nil || json.Unmarshal(row[2], &finding.Controls) != nil ||
-			json.Unmarshal(row[3], &finding.Approval) != nil || len(finding.Path) < 2 ||
-			len(finding.Tools) != len(finding.Path) || len(finding.Controls) == 0 {
-			return errors.New("unexpected graph finding")
+	if db.endpoint != "" {
+		if _, err = db.query(ctx, writeGraph, map[string]any{"id": report.Snapshot, "agent": profile.Agent, "revision": report.Revision, "truncated": report.Truncated, "nodes": report.Nodes, "edges": report.Edges}); err != nil {
+			return err
 		}
-		findings = append(findings, finding)
 	}
-	encoder := json.NewEncoder(out)
-	encoder.SetIndent("", "  ")
-	return encoder.Encode(map[string]any{
-		"snapshot": id, "agent": profile.Agent, "policy_revision": policyRevision,
-		"capabilities": len(nodes), "findings": findings,
-	})
+	return json.NewEncoder(out).Encode(report)
 }

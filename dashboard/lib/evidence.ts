@@ -3,7 +3,8 @@ export const maximumFileBytes = 1_048_576;
 export type Finding = {
   path: string[];
   tools: string[];
-  controls: ("flow_confidentiality" | "flow_integrity")[];
+  handoff?: boolean;
+  controls: ("model_clearance" | "flow_confidentiality" | "flow_integrity")[];
   approval_required: boolean;
 };
 
@@ -11,6 +12,7 @@ export type Graph = {
   agent: string;
   snapshot: string;
   policy_revision: string;
+  truncated?: boolean;
   capabilities: number;
   findings: Finding[];
 };
@@ -59,27 +61,27 @@ function date(value: unknown): value is string {
 
 function parseFinding(value: unknown): Finding {
   if (!object(value) || !Array.isArray(value.path) || value.path.length < 2 ||
-      value.path.length > 3 || !value.path.every((item) => label(item, 128)) ||
+      value.path.length > 8 || !value.path.every((item) => label(item, 128)) ||
       !Array.isArray(value.tools) || value.tools.length !== value.path.length ||
       !value.tools.every((item) => label(item, 64)) || !Array.isArray(value.controls) ||
       value.controls.length < 1 || value.controls.length > 2 ||
-      !value.controls.every((item) => item === "flow_confidentiality" || item === "flow_integrity") ||
+      !value.controls.every((item) => item === "model_clearance" || item === "flow_confidentiality" || item === "flow_integrity") ||
       typeof value.approval_required !== "boolean") {
     throw new Error("The graph contains an invalid finding.");
   }
-  return { path: value.path, tools: value.tools, controls: value.controls, approval_required: value.approval_required };
+  return { handoff: value.handoff === true, path: value.path, tools: value.tools, controls: value.controls, approval_required: value.approval_required };
 }
 
 function parseGraph(value: Record<string, unknown>): Graph {
   if (!label(value.agent, 64) || !identifier(value.snapshot, 32) ||
-      !label(value.policy_revision, 64) || typeof value.capabilities !== "number" ||
+      !label(value.policy_revision, 128) || typeof value.capabilities !== "number" ||
       !Number.isSafeInteger(value.capabilities) || value.capabilities < 0 ||
       !Array.isArray(value.findings) || value.findings.length > 500) {
     throw new Error("The capability graph does not match the AgentBound export format.");
   }
   return {
     agent: value.agent, snapshot: value.snapshot, policy_revision: value.policy_revision,
-    capabilities: value.capabilities, findings: value.findings.map(parseFinding),
+    truncated: value.truncated === true, capabilities: value.capabilities, findings: value.findings.map(parseFinding),
   };
 }
 
@@ -93,7 +95,7 @@ function parseAudit(value: unknown): AuditEvent {
     request_id: value.request_id, at: value.at, stage: value.stage, operation: value.operation,
     decision: value.decision, reason: label(value.reason) ? value.reason : "",
     resource: label(value.resource, 128) ? value.resource : undefined,
-    policy_revision: label(value.policy_revision, 64) ? value.policy_revision : undefined,
+    policy_revision: label(value.policy_revision, 128) ? value.policy_revision : undefined,
     approval: identifier(value.approval, 64) ? value.approval : undefined,
     status: typeof value.status === "number" && Number.isInteger(value.status) &&
       value.status >= 100 && value.status < 600 ? value.status : undefined,
@@ -141,15 +143,17 @@ export function parseEvidence(input: string): Imported {
 }
 
 export function findingTitle(finding: Finding): string {
+  if (finding.controls.includes("model_clearance")) return "Model clearance violation";
   return finding.controls.includes("flow_confidentiality") ? "Confidentiality violation" : "Integrity violation";
 }
 
 export function graphPaths(graph: Graph) {
   const nodes = new Map<string, { id: string; label: string; column: number }>();
   const edges = new Map<string, { id: string; source: string; target: string; findings: number[] }>();
+  const end = Math.max(2, ...graph.findings.map(f => f.path.length - 1));
   const paths = graph.findings.map(({ path }, index) => {
     const ids = path.map((name, step) => {
-      const column = step === 0 ? 0 : step === path.length - 1 ? 2 : 1;
+      const column = step === path.length - 1 ? end : step;
       const id = `${column}/${name}`;
       nodes.set(id, { id, label: name, column });
       return id;
@@ -163,5 +167,5 @@ export function graphPaths(graph: Graph) {
     }
     return ids;
   });
-  return { nodes: Array.from(nodes.values()), edges: Array.from(edges.values()), paths };
+  return { end, nodes: Array.from(nodes.values()), edges: Array.from(edges.values()), paths };
 }

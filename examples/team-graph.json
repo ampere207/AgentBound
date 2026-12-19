@@ -1,0 +1,24 @@
+{
+  "agent": "retriever",
+  "tenant": "lab",
+  "user": "analyst",
+  "task": "triage",
+  "scopes": [
+    {"tool": "flow_ingest", "resource": "context/document"},
+    {"tool": "flow_model", "resource": "model/local"}
+  ],
+  "peers": [
+    {
+      "agent": "publisher",
+      "tenant": "lab",
+      "user": "analyst",
+      "task": "triage",
+      "scopes": [
+        {"tool": "flow_model", "resource": "model/local"},
+        {"tool": "flow_deliver", "resource": "sink/external"},
+        {"tool": "flow_deliver", "resource": "sink/reviewed"}
+      ]
+    }
+  ],
+  "handoffs": [{"from": "retriever", "to": "publisher"}]
+}

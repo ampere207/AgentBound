@@ -86,3 +86,82 @@ func TestNeo4jRiskGraph(t *testing.T) {
 		t.Fatalf("missing paths or unexpected payload: %+v", routes)
 	}
 }
+
+func TestTeamPaths(t *testing.T) {
+	t.Setenv("AGENTBOUND_ACCESS_POLICY", "")
+	t.Setenv("AGENTBOUND_MCP_REGISTRY", "")
+	var b bytes.Buffer
+	if e := runRiskGraph([]string{"--local", "../../examples/team-graph.json"}, &b); e != nil {
+		t.Fatal(e)
+	}
+	var report graphReport
+	if json.Unmarshal(b.Bytes(), &report) != nil || report.Truncated || len(report.Findings) != 8 {
+		t.Fatalf("unexpected team report: %s", b.String())
+	}
+	multi := 0
+	for _, f := range report.Findings {
+		if !f.Handoff {
+			t.Fatal("missing handoff")
+		}
+		if len(f.Path) == 4 {
+			multi++
+		}
+	}
+	if multi != 2 {
+		t.Fatalf("expected two four-node paths, got %d", multi)
+	}
+	raw, _ := os.ReadFile("../../examples/team-graph.json")
+	profile, e := readGraphProfile(bytes.NewReader(raw))
+	if e != nil {
+		t.Fatal(e)
+	}
+	profile.Handoffs = nil
+	r, e := buildReport(context.Background(), profile)
+	if e != nil || len(r.Findings) != 0 {
+		t.Fatal("inferred an undeclared transfer", e)
+	}
+	profile.Peers[0].Tenant = "other"
+	profile.Handoffs = []handoff{{"retriever", "publisher"}}
+	if _, e := buildReport(context.Background(), profile); e == nil {
+		t.Fatal("cross tenant edge")
+	}
+}
+
+func TestGraphDiscoversPinnedTools(t *testing.T) {
+	binary, e := os.Executable()
+	if e != nil {
+		t.Fatal(e)
+	}
+	dir := t.TempDir()
+	raw, e := json.Marshal(map[string]any{"state": dir, "servers": map[string]any{"docs": mcpServer{Name: "agentbound-fixture", Command: []string{binary, "fixture"}, Pins: map[string]string{"fixture_read": defaultFixturePin}}}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(dir+"/config.json", raw, 0600); e != nil {
+		t.Fatal(e)
+	}
+	t.Setenv("AGENTBOUND_MCP_REGISTRY", dir+"/config.json")
+	t.Setenv("AGENTBOUND_ACCESS_POLICY", "../../examples/access.json")
+	t.Setenv("AGENTBOUND_MODEL_URL", "https://model.invalid/chat")
+	t.Setenv("AGENTBOUND_MODEL_TOKEN", "synthetic")
+	t.Setenv("AGENTBOUND_MODEL_NAME", "model")
+	a := graphProfile{Agent: "review-agent", User: "analyst", Tenant: "lab", Task: "triage", Scopes: []capability{{"mcp_call", "docs__fixture_read"}, {"flow_model", "model/agent"}, {"flow_deliver", "sink/external"}}}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	r, e := buildReport(ctx, a)
+	if e != nil || r.Capabilities != 2 || len(r.Findings) != 1 || r.Findings[0].Controls[0] != "model_clearance" {
+		t.Fatalf("registry projection %v %+v", e, r)
+	}
+	paths := []string{dir + "/old", dir + "/new"}
+	for _, path := range paths {
+		b, _ := json.Marshal(r)
+		if e = os.WriteFile(path, b, 0600); e != nil {
+			t.Fatal(e)
+		}
+		r.Findings = []graphFinding{}
+	}
+	var out bytes.Buffer
+	if e = compareReports(paths, &out); e != nil || !strings.Contains(out.String(), `"removed":[{`) {
+		t.Fatal("missing change", e)
+	}
+}

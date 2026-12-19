@@ -22,3 +22,5 @@ The registry file, quarantine directory and operator account are trusted. A loca
 Inference selections inherit the entire submitted context even when the chosen text itself is trusted. Across independent requests the issuer must require the relevant decision context and withhold broader tokens. Unobserved external memory and alternate credentials remain outside this guarantee. Public fixture_read remains a separate demonstration.
 
 Treat role bindings, policy files and the introspection endpoint as trusted administration. Tenant and task participate in artifact ownership, review binding and evidence. Managed mode requires explicit grants at both the issuer and role layer. Without an access policy, the local demonstration uses signed fixture scopes alone.
+
+The graph models possible combinations of an operator-supplied profile and reviewed policy. It cannot attest live token issuance or hidden context. MCP argument constraints may eliminate some projected paths. Cross-agent links are explicit deployment hypotheses, never inferred permission to share artifacts.

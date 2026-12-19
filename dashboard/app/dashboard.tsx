@@ -36,14 +36,14 @@ const nodeTypes = { capability: Capability };
 function RouteGraph({ graph, selected }: { graph: Graph; selected: number }) {
   const topology = useMemo(() => graphPaths(graph), [graph]);
   const nodes = useMemo(() => {
-    const counts = [0, 0, 0];
-    const totals = [0, 0, 0];
+    const counts = Array(topology.end + 1).fill(0);
+    const totals = Array(topology.end + 1).fill(0);
     for (const node of topology.nodes) totals[node.column]++;
     return topology.nodes.map(({ id, label, column }): FlowNode => ({
       id, type: "capability", position: {
         x: column * 270, y: counts[column]++ * 120 - (totals[column] - 1) * 60,
       },
-      data: { label, column, active: topology.paths[selected]?.includes(id) ?? false },
+      data: { label, column: column === 0 ? 0 : column === topology.end ? 2 : 1, active: topology.paths[selected]?.includes(id) ?? false },
       draggable: false,
     }));
   }, [topology, selected]);
@@ -82,7 +82,7 @@ function Findings({ graph, selected, onSelect }: { graph: Graph | null; selected
     <div className="graph-grid">
       <section className="panel graph-panel" aria-label="Capability graph">
         <div className="panel-header">
-          <div><h2>Capability graph</h2><p>Paths flagged by the runtime’s flow rules</p></div>
+          <div><h2>Capability graph</h2><p>{graph?.truncated ? "Partial results — traversal limit reached" : "Paths flagged by the runtime’s flow rules"}</p></div>
           {graph && <Badge tone="cyan">{graph.agent}</Badge>}
         </div>
         {graph?.findings.length ? <RouteGraph graph={graph} selected={selected} /> :
@@ -93,7 +93,7 @@ function Findings({ graph, selected, onSelect }: { graph: Graph | null; selected
         <div className="panel-header"><div><h2>Path details</h2><p>{graph?.findings.length ?? 0} flagged paths</p></div></div>
         {finding && graph ? <>
           <div className="detail-body">
-            <div className="detail-top"><Badge tone="amber">Blocked by policy</Badge><span className="mono">PATH {String(selected + 1).padStart(2, "0")}</span></div>
+            <div className="detail-top"><Badge tone="amber">{finding.handoff ? "Proposed handoff" : "Blocked by policy"}</Badge><span className="mono">PATH {String(selected + 1).padStart(2, "0")}</span></div>
             <h3>{findingTitle(finding)}</h3>
             <ol className="path-steps">
               {finding.path.map((value, index) => <li key={index}>

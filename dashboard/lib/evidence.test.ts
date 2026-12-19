@@ -38,3 +38,14 @@ test("audit and approval imports retain only display fields", () => {
   assert.ok(!JSON.stringify(review).includes("private"));
   assert.throws(() => parseEvidence("x".repeat(1_048_577)), /1 MB/);
 });
+
+test("multi-agent traces keep their intermediate steps", () => {
+  const evidence = parseEvidence(JSON.stringify({ ...graph, truncated: true, findings: [{
+    path: ["a/doc", "a/model", "b/model", "b/sink"], tools: ["read","model","model","deliver"],
+    controls: ["flow_integrity"], handoff: true, approval_required: true
+  }] }));
+  if (evidence.kind !== "graph") assert.fail();
+  assert.equal(evidence.graph.truncated, true);
+  assert.equal(evidence.graph.findings[0].handoff, true);
+  assert.deepEqual(graphPaths(evidence.graph).paths[0], ["0/a/doc","1/a/model","2/b/model","3/b/sink"]);
+});
