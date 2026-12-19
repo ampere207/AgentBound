@@ -16,3 +16,6 @@ sdk/python/dist/
 
 # Private learning notes
 /docs/study notes/
+
+.venv/
+.pytest_cache/
