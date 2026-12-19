@@ -29,7 +29,7 @@ type artifactPayload struct {
 	Integrity  integrity       `json:"integrity"`
 	Provenance []string        `json:"provenance"`
 	Expires    time.Time       `json:"expires"`
-	Owner      [4]string       `json:"owner"`
+	Owner      [6]string       `json:"owner"`
 }
 
 // Creation and capacity enforcement share one Redis transaction. Redis clocks
@@ -86,7 +86,7 @@ func (s *redisArtifacts) put(ctx context.Context, id string, item storedFlowData
 	d, o := item.data, item.owner
 	payload, err := json.Marshal(artifactPayload{
 		Parents: d.parents, Revision: d.revision, Text: d.text, Secrecy: d.secrecy, Integrity: d.integrity, Provenance: d.provenance,
-		Expires: d.expires, Owner: [4]string{o.issuer, o.agent, o.user, o.session},
+		Expires: d.expires, Owner: [6]string{o.issuer, o.agent, o.user, o.session, o.tenant, o.task},
 	})
 	if err != nil {
 		return errArtifactStore
@@ -139,7 +139,7 @@ func (s *redisArtifacts) get(ctx context.Context, ids []string) ([]storedFlowDat
 		}
 		result = append(result, storedFlowData{
 			data:  flowData{parents: d.Parents, revision: d.Revision, text: d.Text, secrecy: d.Secrecy, integrity: d.Integrity, provenance: d.Provenance, expires: d.Expires},
-			owner: flowOwner{d.Owner[0], d.Owner[1], d.Owner[2], d.Owner[3]},
+			owner: flowOwner{d.Owner[0], d.Owner[1], d.Owner[2], d.Owner[3], d.Owner[4], d.Owner[5]},
 		})
 	}
 	return result, nil

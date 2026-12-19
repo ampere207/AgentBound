@@ -21,6 +21,9 @@ type capability struct {
 }
 
 type delegation struct {
+	Tenant    string       `json:"tenant,omitempty"`
+	Task      string       `json:"task,omitempty"`
+	ID        string       `json:"jti,omitempty"`
 	Context   []string     `json:"context,omitempty"`
 	Issuer    string       `json:"iss"`
 	Audience  string       `json:"aud"`
@@ -33,6 +36,7 @@ type delegation struct {
 }
 
 type verifier struct {
+	remote *introspector
 	issuer string
 	key    []byte
 }
@@ -48,6 +52,16 @@ func (v verifier) authenticate(r *http.Request, now time.Time) (delegation, erro
 	scheme, token, ok := strings.Cut(headers[0], " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") || len(token) > 8192 {
 		return claims, errDelegation
+	}
+	if token == "" {
+		return claims, errDelegation
+	}
+	if v.remote != nil {
+		grant, e := v.remote.verify(r.Context(), token)
+		if e != nil {
+			return claims, e
+		}
+		return v.validate(grant, time.Now())
 	}
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
@@ -82,9 +96,12 @@ func (v verifier) authenticate(r *http.Request, now time.Time) (delegation, erro
 	}
 
 	payload, err := decode(parts[1])
-	if err != nil || json.Unmarshal(payload, &claims) != nil {
+	if err != nil || decodeClaims(payload, &claims) != nil {
 		return delegation{}, errDelegation
 	}
+	return v.validate(claims, now)
+}
+func (v verifier) validate(claims delegation, now time.Time) (delegation, error) {
 	ts := now.Unix()
 	if len(v.key) < 32 || v.issuer == "" || claims.Issuer != v.issuer ||
 		claims.Audience != audience || strings.TrimSpace(claims.Agent) == "" ||

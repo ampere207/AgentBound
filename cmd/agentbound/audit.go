@@ -21,6 +21,9 @@ type auditStore struct {
 }
 
 type auditEvent struct {
+	Tenant string `json:"tenant,omitempty"`
+	Task   string `json:"task,omitempty"`
+
 	RequestID      string   `json:"request_id"`
 	At             string   `json:"at"`
 	Stage          string   `json:"stage"`

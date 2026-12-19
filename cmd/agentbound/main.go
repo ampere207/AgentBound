@@ -325,7 +325,14 @@ func main() {
 		os.Getenv("AGENTBOUND_REVIEWER_TOKEN"), os.Getenv("AGENTBOUND_SINK_TOKEN")) {
 		log.Fatal("use a distinct MCP HTTP credential")
 	}
-	auth := verifier{issuer: issuer, key: key}
+	remote, err := configureIntrospection()
+	if err != nil {
+		log.Fatal(err)
+	}
+	if remote != nil && rules.accessPath == "" {
+		log.Fatal("OAuth requires AGENTBOUND_ACCESS_POLICY")
+	}
+	auth := verifier{issuer: issuer, key: key, remote: remote}
 	flows := newFlowRuntime()
 	var sharedArtifacts *redisArtifacts
 	if address := os.Getenv("AGENTBOUND_ARTIFACT_REDIS_URL"); address != "" {

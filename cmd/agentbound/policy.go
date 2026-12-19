@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/open-policy-agent/opa/v1/rego"
 )
@@ -12,10 +13,12 @@ import (
 //go:embed policy.rego
 var policyModule string
 
-const policyRevision = "agent-v8"
+const policyRevision = "agent-v9"
 
 type policy struct {
-	query rego.PreparedEvalQuery
+	accessPath string
+	snapshot   *accessPolicy
+	query      rego.PreparedEvalQuery
 }
 
 func newPolicy(ctx context.Context) (policy, error) {
@@ -24,7 +27,14 @@ func newPolicy(ctx context.Context) (policy, error) {
 		rego.Module("policy.rego", policyModule),
 		rego.StrictBuiltinErrors(true),
 	).PrepareForEval(ctx)
-	return policy{query: query}, err
+	if err != nil {
+		return policy{}, err
+	}
+	path := os.Getenv("AGENTBOUND_ACCESS_POLICY")
+	if _, err := readAccess(path); err != nil {
+		return policy{}, err
+	}
+	return policy{query: query, accessPath: path}, nil
 }
 
 func (p policy) evaluate(ctx context.Context, claims delegation, session string, request proposal) (decision, error) {
@@ -48,5 +58,21 @@ func (p policy) evaluate(ctx context.Context, claims delegation, session string,
 	if (effect != "allow" && effect != "deny" && effect != "require_approval") || reason == "" {
 		return decision{}, errors.New("invalid policy decision")
 	}
-	return decision{Decision: effect, Reason: reason, PolicyRevision: policyRevision}, nil
+	revision := policyRevision
+	a := p.snapshot
+	if a == nil {
+		a, err = readAccess(p.accessPath)
+		if err != nil {
+			return decision{}, err
+		}
+	}
+	if a != nil {
+		revision = a.revision
+		if !a.active(claims) {
+			effect, reason = "deny", "inactive_grant"
+		} else if effect != "deny" && !a.permits(claims, request, request.Tool == "mcp_call" && request.Arguments.Params == nil) {
+			effect, reason = "deny", "access_policy"
+		}
+	}
+	return decision{Decision: effect, Reason: reason, PolicyRevision: revision}, nil
 }

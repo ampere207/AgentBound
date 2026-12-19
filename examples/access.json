@@ -1,0 +1,15 @@
+{
+  "bindings": [
+    {"tenant":"lab","agent":"review-agent","user":"analyst","roles":["research"]}
+  ],
+  "roles": {
+    "research": [
+      {"effect":"allow","task":"triage","tool":"flow_read","resource":"fixture/customer"},
+      {"effect":"allow","task":"triage","tool":"flow_model","resource":"model/agent"},
+      {"effect":"allow","task":"triage","tool":"flow_deliver","resource":"sink/internal"},
+      {"effect":"allow","task":"triage","tool":"mcp_call","resource":"docs__fixture_read","arguments":{"resource":["public/welcome"]}}
+    ]
+  },
+  "revoked_tokens": [],
+  "revoked_sessions": []
+}

@@ -38,7 +38,7 @@ type flowData struct {
 }
 
 type flowOwner struct {
-	issuer, agent, user, session string
+	issuer, agent, user, session, tenant, task string
 }
 
 type storedFlowData struct {
@@ -165,7 +165,7 @@ func (f *flowRuntime) execute(ctx context.Context, claims delegation, p proposal
 }
 
 func ownerOf(claims delegation) flowOwner {
-	return flowOwner{claims.Issuer, claims.Agent, claims.User, claims.Session}
+	return flowOwner{claims.Issuer, claims.Agent, claims.User, claims.Session, claims.Tenant, claims.Task}
 }
 
 func (f *flowRuntime) prepareDelivery(ctx context.Context, claims delegation, args arguments) (flowData, error) {

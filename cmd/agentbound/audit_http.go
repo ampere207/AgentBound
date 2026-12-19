@@ -31,6 +31,7 @@ func (a *invocationAudit) bind(claims delegation, p proposal, pin string, approv
 	if a == nil {
 		return
 	}
+	a.event.Tenant, a.event.Task = claims.Tenant, claims.Task
 	a.event.Issuer, a.event.Agent, a.event.User, a.event.Session = claims.Issuer, claims.Agent, claims.User, claims.Session
 	switch p.Tool {
 	case "flow_ingest", "mcp_call", "fixture_read", "flow_read", "flow_model", "flow_deliver":
