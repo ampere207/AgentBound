@@ -10,8 +10,9 @@ import (
 	"net/http"
 
 	"os"
-	"os/exec"
+
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -19,6 +20,10 @@ import (
 )
 
 type mcpServer struct {
+	Executable string   `json:"executable_sha256,omitempty"`
+	Writes     []string `json:"writes,omitempty"`
+	ReadOnly   bool     `json:"read_only,omitempty"`
+
 	AgentReads map[string]map[string]any  `json:"agent_reads,omitempty"`
 	Labels     map[string]confidentiality `json:"labels,omitempty"`
 	Name       string                     `json:"name"`
@@ -29,6 +34,7 @@ type mcpServer struct {
 	transport  *httpMCP
 }
 type mcpProxy struct {
+	audit   *auditStore
 	Servers map[string]*mcpServer `json:"servers"`
 	State   string                `json:"state"`
 	mu      sync.Mutex
@@ -68,7 +74,7 @@ func loadProxy(path string) (*mcpProxy, error) {
 			return nil, errCatalog
 		}
 		for name, params := range s.AgentReads {
-			if s.Pins[name] == "" || params == nil {
+			if !s.ReadOnly || s.isWrite(name) || s.Pins[name] == "" || params == nil {
 				return nil, errCatalog
 			}
 		}
@@ -82,7 +88,15 @@ func loadProxy(path string) (*mcpProxy, error) {
 				return nil, errCatalog
 			}
 		}
+		for i, n := range s.Writes {
+			if slices.Contains(s.Writes[:i], n) || s.ReadOnly || s.Pins[n] == "" {
+				return nil, errCatalog
+			}
+		}
 		if len(s.Command) > 0 {
+			if !isHexSize(s.Executable, 32) {
+				return nil, errCatalog
+			}
 			if s.URL != "" || s.TokenEnv != "" || !filepath.IsAbs(s.Command[0]) {
 				return nil, errCatalog
 			}
@@ -102,11 +116,15 @@ func loadProxy(path string) (*mcpProxy, error) {
 
 type exchangeFunc func(message) (message, error)
 
-func (s *mcpServer) connect(ctx context.Context) (exchangeFunc, func(), error) {
+func (s *mcpServer) rawConnect(ctx context.Context) (exchangeFunc, func(), error) {
 	if s.transport != nil {
 		return func(m message) (message, error) { return s.transport.exchange(ctx, m) }, func() {}, nil
 	}
-	cmd := exec.CommandContext(ctx, s.Command[0], s.Command[1:]...)
+	cmd, file, e := s.worker(ctx)
+	if e != nil {
+		return nil, nil, e
+	}
+	defer file.Close()
 	cmd.Env = []string{}
 	in, e := cmd.StdinPipe()
 	if e != nil {
@@ -134,59 +152,28 @@ func (s *mcpServer) connect(ctx context.Context) (exchangeFunc, func(), error) {
 	}, func() { in.Close(); out.Close(); cmd.Process.Kill(); cmd.Wait() }, nil
 }
 
-func rpc(x exchangeFunc, id int, method string, params any) (json.RawMessage, error) {
-	r, e := x(message{Version: "2.0", ID: id, Method: method, Params: params})
-	if e != nil || id == 0 {
-		return nil, e
-	}
-	if r.Version != "2.0" || r.ID != id || r.Method != "" || r.Error != nil || len(r.Result) == 0 {
-		return nil, errCatalog
-	}
-	return r.Result, nil
-}
-
-func (s *mcpServer) discover(x exchangeFunc) (map[string]json.RawMessage, error) {
-	init, e := rpc(x, 1, "initialize", map[string]any{"protocolVersion": protocolVersion, "capabilities": map[string]any{}, "clientInfo": map[string]string{"name": "AgentBound", "version": version}})
-	var hello struct {
-		ProtocolVersion string
-		ServerInfo      struct{ Name string }
-		Capabilities    struct{ Tools *struct{} }
-	}
-	if e != nil || json.Unmarshal(init, &hello) != nil || hello.ProtocolVersion != protocolVersion || hello.ServerInfo.Name != s.Name || hello.Capabilities.Tools == nil {
-		return nil, errCatalog
-	}
-	if _, e = rpc(x, 0, "notifications/initialized", nil); e != nil {
-		return nil, e
-	}
-	result := map[string]json.RawMessage{}
-	var params any
-	for page := 0; page < 16; page++ {
-		raw, e := rpc(x, 2+page, "tools/list", params)
-		var listing struct {
-			Tools      []json.RawMessage
-			NextCursor string
-		}
-		if e != nil || json.Unmarshal(raw, &listing) != nil || listing.Tools == nil {
-			return nil, errCatalog
-		}
-		for _, item := range listing.Tools {
-			var tool struct{ Name string }
-			if json.Unmarshal(item, &tool) != nil || tool.Name == "" || result[tool.Name] != nil {
-				return nil, errCatalog
-			}
-			result[tool.Name] = item
-		}
-		if listing.NextCursor == "" {
-			return result, nil
-		}
-		params = map[string]string{"cursor": listing.NextCursor}
-	}
-	return nil, errCatalog
-}
-
 // A marker survives process restarts. Only a trusted operator may remove it
 // after reviewing the observed digest and updating the configured pin.
-func (p *mcpProxy) check(alias string, s *mcpServer, listing map[string]json.RawMessage, name string) (map[string]any, error) {
+func (p *mcpProxy) check(ctx context.Context, alias string, s *mcpServer, listing map[string]json.RawMessage, name string) (map[string]any, error) {
+	if p.audit != nil {
+		if _, err := os.Stat(filepath.Join(p.State, alias+"__"+name+".quarantine")); !os.IsNotExist(err) {
+			if err != nil {
+				return nil, err
+			}
+			if e := p.audit.observeDefinition(ctx, alias+"__"+name, s, name, nil, ""); !errors.Is(e, errToolQuarantined) {
+				return nil, errCatalog
+			}
+			if err = os.Remove(filepath.Join(p.State, alias+"__"+name+".quarantine")); err != nil {
+				return nil, err
+			}
+			return nil, errToolQuarantined
+		}
+		if e := p.audit.observeDefinition(ctx, alias+"__"+name, s, name, listing[name], ""); e != nil {
+			return nil, e
+		}
+		_, schema, e := toolDefinition(listing[name], name)
+		return schema, e
+	}
 	marker := filepath.Join(p.State, alias+"__"+name+".quarantine")
 	if _, e := os.Stat(marker); !os.IsNotExist(e) {
 		return nil, errToolQuarantined
@@ -201,12 +188,25 @@ func (p *mcpProxy) check(alias string, s *mcpServer, listing map[string]json.Raw
 	return schema, nil
 }
 
+func (p *mcpProxy) resolve(key string) (*mcpServer, string) {
+	id, name, ok := strings.Cut(key, "__")
+	if !ok || p == nil || p.Servers[id] == nil || p.Servers[id].Pins[name] == "" {
+		return nil, ""
+	}
+	return p.Servers[id], name
+}
 func (p *mcpProxy) call(ctx context.Context, a arguments) (json.RawMessage, error) {
+	return p.dispatch(ctx, a, "", false, 0)
+}
+func (p *mcpProxy) dispatch(ctx context.Context, a arguments, operation string, preview bool, revision int64) (json.RawMessage, error) {
 	id, name, ok := strings.Cut(a.Resource, "__")
 	if p == nil || !ok || p.Servers[id] == nil || p.Servers[id].Pins[name] == "" || a.Params == nil {
 		return nil, errToolArguments
 	}
 	s := p.Servers[id]
+	if s.isWrite(name) && !preview && (!isHexSize(operation, 16) || revision <= 0 || p.audit == nil) {
+		return nil, errToolArguments
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	x, close, e := s.connect(ctx)
@@ -218,7 +218,7 @@ func (p *mcpProxy) call(ctx context.Context, a arguments) (json.RawMessage, erro
 	if e != nil {
 		return nil, e
 	}
-	schema, e := p.check(id, s, listing, name)
+	schema, e := p.check(ctx, id, s, listing, name)
 	if e != nil {
 		return nil, e
 	}
@@ -229,7 +229,57 @@ func (p *mcpProxy) call(ctx context.Context, a arguments) (json.RawMessage, erro
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	return rpc(x, 20, "tools/call", map[string]any{"name": name, "arguments": a.Params})
+	var def struct {
+		Output map[string]any `json:"outputSchema"`
+	}
+	if json.Unmarshal(listing[name], &def) != nil {
+		return nil, errCatalog
+	}
+	if def.Output != nil {
+		if _, e = compileToolSchema(def.Output); e != nil {
+			return nil, errCatalog
+		}
+	}
+	if preview {
+		return nil, nil
+	}
+	if !recheck(ctx) {
+		return nil, errAccess
+	}
+	if p.audit != nil {
+		if e = p.audit.reserve(ctx, "mcp/"+a.Resource, 60); e != nil {
+			return nil, e
+		}
+		tx, err := p.audit.db.BeginTx(ctx, nil)
+		if err != nil {
+			return nil, err
+		}
+		defer tx.Rollback()
+		var ok bool
+		if err = tx.QueryRowContext(ctx, "SELECT NOT quarantined AND identity=$2 AND approved=$3 AND ($4::bigint=0 OR revision=$4) FROM agentbound_tools WHERE alias=$1 FOR SHARE", a.Resource, s.identity(), s.Pins[name], revision).Scan(&ok); err != nil || !ok {
+			return nil, errToolQuarantined
+		}
+	}
+	if !recheck(ctx) {
+		return nil, errAccess
+	}
+	output, e := x.call(name, a.Params, operation)
+	if e != nil {
+		return nil, e
+	}
+	if s.transport != nil && bytes.Contains(output, []byte(s.transport.token)) {
+		return nil, errCatalog
+	}
+	if def.Output != nil {
+		var result struct {
+			Value map[string]any `json:"structuredContent"`
+		}
+		schema, e := compileToolSchema(def.Output)
+		if e != nil || json.Unmarshal(output, &result) != nil || result.Value == nil || schema.Validate(result.Value) != nil {
+			return nil, errCatalog
+		}
+	}
+	return output, nil
 }
 
 func (p *mcpProxy) list(ctx context.Context, c delegation, rules policy) ([]map[string]any, error) {
@@ -243,7 +293,7 @@ func (p *mcpProxy) list(ctx context.Context, c delegation, rules policy) ([]map[
 			if e != nil {
 				return nil, e
 			}
-			if d.Decision == "allow" {
+			if d.Decision == "allow" || d.Decision == "require_approval" {
 				allowed = append(allowed, name)
 			}
 		}
@@ -260,7 +310,7 @@ func (p *mcpProxy) list(ctx context.Context, c delegation, rules policy) ([]map[
 			return nil, e
 		}
 		for _, name := range allowed {
-			schema, e := p.check(id, s, listing, name)
+			schema, e := p.check(ctx, id, s, listing, name)
 			if errors.Is(e, errToolQuarantined) {
 				continue
 			}
@@ -343,7 +393,9 @@ func (p *mcpProxy) handler(auth verifier, rules policy, invoke http.Handler) htt
 				w.Header().Set("X-AgentBound-Request-ID", id)
 			}
 			var d decision
-			if json.Unmarshal(out.body.Bytes(), &d) != nil || out.status != 200 || d.Decision != "allow" {
+			if json.Unmarshal(out.body.Bytes(), &d) == nil && out.status == 202 && d.ApprovalID != "" {
+				answer["result"] = map[string]any{"content": []map[string]string{{"type": "text", "text": "Independent approval required"}}, "structuredContent": d}
+			} else if out.status != 200 || d.Decision != "allow" {
 				answer["error"] = rpcError{Code: -32001, Message: "operation denied or unavailable"}
 			} else {
 				answer["result"] = map[string]any{"content": []any{map[string]string{"type": "text", "text": string(d.Result)}}, "structuredContent": d.Result}
@@ -381,6 +433,13 @@ func (p *mcpProxy) reapprove(ctx context.Context, resource, digest string) error
 	}
 	if _, e = compileToolSchema(schema); e != nil {
 		return e
+	}
+	if p.audit != nil {
+		actor := os.Getenv("AGENTBOUND_TOOL_ADMIN_NAME")
+		if !profileName.MatchString(actor) {
+			return errAccess
+		}
+		return p.audit.observeDefinition(ctx, resource, s, name, listing[name], actor)
 	}
 	return os.Remove(filepath.Join(p.State, resource+".quarantine"))
 }

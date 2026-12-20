@@ -49,6 +49,14 @@ func buildReport(ctx context.Context, profile graphProfile) (graphReport, error)
 	if e != nil {
 		return r, e
 	}
+	rules.proxy = proxy
+	if proxy != nil && auditDSN() != "" {
+		proxy.audit, e = openAudit(auditDSN(), nil)
+		if e != nil {
+			return r, e
+		}
+		defer proxy.audit.db.Close()
+	}
 	model, e := configuredInference(rules)
 	if e != nil {
 		return r, e

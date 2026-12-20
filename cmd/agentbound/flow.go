@@ -47,6 +47,7 @@ type storedFlowData struct {
 }
 
 type flowRuntime struct {
+	proxy      *mcpProxy
 	accessPath string
 	connectors connectors
 	inference  *inference

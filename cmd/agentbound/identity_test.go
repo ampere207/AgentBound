@@ -13,13 +13,25 @@ import (
 func TestGrantChainAndReview(t *testing.T) {
 	now := time.Now().Unix()
 	root := delegation{Issuer: "issuer", Audience: audience, Agent: "agent", User: "owner", Tenant: "tenant", Task: "triage", ID: "parent", Session: "sid", NotBefore: now - 1, ExpiresAt: now + 120, Scopes: []capability{{"flow_read", "fixture/public"}}}
+	root.Scopes = append(root.Scopes, capability{"flow_read", "fixture/customer"})
 	child := root
+	child.Scopes = child.Scopes[:1:1]
 	child.ID = "leaf"
 	child.Parent = root.ID
-	a := accessPolicy{Bindings: []binding{{Agent: root.Agent, User: root.User, Tenant: root.Tenant, Roles: []string{"role"}}}, Roles: map[string][]permission{"role": {{capability: root.Scopes[0], Task: root.Task, Effect: "allow"}}}, Grants: map[string]delegation{root.ID: root, child.ID: child}}
+	a := accessPolicy{Bindings: []binding{{Agent: root.Agent, User: root.User, Tenant: root.Tenant, Roles: []string{"role"}}}, Roles: map[string][]permission{"role": {{capability: root.Scopes[0], Task: root.Task, Effect: "allow"}, {capability: root.Scopes[1], Task: root.Task, Effect: "allow"}, {capability: capability{"flow_deliver", "sink/external"}, Task: root.Task, Effect: "allow"}}}, Grants: map[string]delegation{root.ID: root, child.ID: child}}
 	if !a.chain(child, time.Now()) {
 		t.Fatal("valid child rejected")
 	}
+	a.Sessions = []string{root.Session}
+	if a.chain(child, time.Now()) {
+		t.Fatal("terminated session")
+	}
+	a.Sessions = nil
+	a.Disabled = []string{root.Agent}
+	if a.chain(child, time.Now()) {
+		t.Fatal("disabled agent")
+	}
+	a.Disabled = nil
 	a.Revoked = []string{"parent"}
 	if a.chain(child, time.Now()) {
 		t.Fatal("revoked parent")

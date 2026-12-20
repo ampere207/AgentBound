@@ -106,6 +106,9 @@ func invokeTool(auth verifier, rules policy, approvals *approvalService, audit *
 					a.event.Scoped = true
 					if p.Tool == "mcp_call" {
 						a.event.Resource = s.Resource
+						if server, _ := rules.proxy.resolve(s.Resource); server != nil {
+							a.event.ToolRevision = server.identity()
+						}
 					}
 				}
 			}
@@ -285,6 +288,16 @@ func listenAddress(fallback string) string {
 }
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "reconcile" {
+		db, e := openAudit(os.Getenv("AGENTBOUND_APPROVAL_DATABASE_URL"), nil)
+		if e != nil || os.Getenv("AGENTBOUND_APPROVAL_DATABASE_URL") == "" {
+			log.Fatal("approval database required")
+		}
+		if e = (approvalStore{db.db}).reconcile(context.Background(), os.Args[2], os.Getenv("AGENTBOUND_EVIDENCE_URL"), os.Getenv("AGENTBOUND_EVIDENCE_TOKEN"), evidenceClient()); e != nil {
+			log.Fatal("no matching independent receipt")
+		}
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "issue" {
 		token, e := issueRegistered(os.Args[2])
 		if e != nil {
@@ -466,7 +479,9 @@ func main() {
 		if audit == nil || rules.connectors.ready(context.Background()) != nil {
 			log.Fatal("connectors require PostgreSQL audit and protected credential files")
 		}
-		for _, c := range rules.connectors {
+		for alias, c := range rules.connectors {
+			c.audit = audit
+			c.alias = alias
 			if c.write() && approvals == nil {
 				log.Fatal("connector writes require approvals")
 			}
@@ -493,6 +508,19 @@ func main() {
 	proxy, err := loadProxy(os.Getenv("AGENTBOUND_MCP_REGISTRY"))
 	if err != nil {
 		log.Fatal(err)
+	}
+	if proxy != nil {
+		proxy.audit = audit
+		rules.proxy = proxy
+		flows.proxy = proxy
+		if flows.inference != nil {
+			flows.inference.policy.proxy = proxy
+		}
+		for _, server := range proxy.Servers {
+			if !server.ReadOnly && (len(server.Writes) != len(server.Pins) || approvals == nil) {
+				log.Fatal("classify MCP server as read-only or require review for every tool")
+			}
+		}
 	}
 	if (proxy != nil || flows.inference != nil || rules.accessPath != "") && (audit == nil || rules.accessPath == "") {
 		log.Fatal("managed tools and inference require access policy and audit PostgreSQL")

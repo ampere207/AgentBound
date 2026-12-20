@@ -28,6 +28,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap util-linux
       - run: go test ./... && go vet ./...
       - run: go test ./cmd/agentbound -run '^TestSyntheticEvaluation$' -count=1
         env:

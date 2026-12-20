@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"slices"
@@ -133,7 +135,9 @@ func TestGraphDiscoversPinnedTools(t *testing.T) {
 		t.Fatal(e)
 	}
 	dir := t.TempDir()
-	raw, e := json.Marshal(map[string]any{"state": dir, "servers": map[string]any{"docs": mcpServer{Name: "agentbound-fixture", Command: []string{binary, "fixture"}, Pins: map[string]string{"fixture_read": defaultFixturePin}}}})
+	bin, _ := os.ReadFile(binary)
+	hash := sha256.Sum256(bin)
+	raw, e := json.Marshal(map[string]any{"state": dir, "servers": map[string]any{"docs": mcpServer{Name: "agentbound-fixture", ReadOnly: true, Executable: hex.EncodeToString(hash[:]), Command: []string{binary, "fixture"}, Pins: map[string]string{"fixture_read": defaultFixturePin}}}})
 	if e != nil {
 		t.Fatal(e)
 	}

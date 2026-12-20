@@ -59,11 +59,27 @@ func TestEnterpriseBoundary(t *testing.T) {
 			}
 			status, body := 200, "synthetic response"
 			if c.write() {
-				raw, _ := io.ReadAll(r.Body)
+				var raw []byte
+				if r.Body != nil {
+					raw, _ = io.ReadAll(r.Body)
+				}
 				if r.Header.Get("Idempotency-Key") == "" {
 					t.Fatal("operation ID missing")
 				}
-				if c.Kind == "github_merge" {
+				if c.Contract == "conditional-v1" && r.Header.Get("If-Match") != `"`+c.Revision+`"` {
+					t.Fatal("missing version")
+				}
+				if c.Kind == "record_delete" || c.Kind == "cloud_change" {
+					if c.Kind == "record_delete" && r.Method != "DELETE" || c.Kind == "cloud_change" && (r.Method != "PATCH" || !strings.Contains(string(raw), "production")) {
+						t.Fatal("bad conditional mutation")
+					}
+					status = 204
+				} else if c.Kind == "github_issue" {
+					if r.Method != "POST" || !strings.Contains(string(raw), "synthetic") {
+						t.Fatal("issue body")
+					}
+					status = 201
+				} else if c.Kind == "github_merge" {
 					if r.Method != "PUT" || !strings.Contains(string(raw), c.SHA) {
 						t.Fatal("missing SHA")
 					}
@@ -222,5 +238,47 @@ func TestReviewedDocumentDrift(t *testing.T) {
 	text += " modified"
 	if raw, e = read(); e == nil || raw != nil {
 		t.Fatal("changed bytes acquired trusted status")
+	}
+}
+
+func TestScopedLeaseAndConditionalWrite(t *testing.T) {
+	all, _ := syntheticConnectors(t)
+	c := all["enterprise/merge"]
+	c.LeaseURL = "https://issuer.invalid/token"
+	expires := time.Now().Unix() - 1
+	calls, effects := 0, 0
+	branch := "other"
+	c.client.Transport = testTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() == c.LeaseURL {
+			var request map[string]string
+			if json.NewDecoder(r.Body).Decode(&request) != nil || request["principal"] != "analyst" || request["operation"] != "github_merge" || request["revision"] != c.revision || request["destination"] != c.URL || !matchesBearer(r, "synthetic-version-one") {
+				t.Error("lease scope")
+			}
+			b, _ := json.Marshal(map[string]any{"token": "leased-secret-test", "revision": c.revision, "expires": expires})
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(b)))}, nil
+		}
+		calls++
+		var body map[string]string
+		if !matchesBearer(r, "leased-secret-test") || json.NewDecoder(r.Body).Decode(&body) != nil {
+			t.Error("downstream credential")
+		}
+		status := 412
+		if body["target_branch"] == branch && body["sha"] == c.SHA && r.Header.Get("If-Match") == `"`+c.Revision+`"` {
+			effects++
+			status = 200
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"merged":true}`))}, nil
+	})
+	run := func() error { id, _ := randomAuditID(); _, e := c.request(context.Background(), id, ""); return e }
+	if run() == nil || calls != 0 {
+		t.Fatal("expired lease")
+	}
+	expires = time.Now().Unix() + 60
+	if !errors.Is(run(), errPrecondition) || effects != 0 || calls != 1 {
+		t.Fatal("stale branch")
+	}
+	branch = "main"
+	if e := run(); e != nil || effects != 1 {
+		t.Fatal("valid merge", e)
 	}
 }

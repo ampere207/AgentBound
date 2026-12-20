@@ -22,6 +22,9 @@ import (
 // Each alias is one fixed operation. No part of a URL, recipient, query,
 // credential or version precondition comes from the proposal.
 type connector struct {
+	LeaseURL string `json:"credential_url,omitempty"`
+	audit    *auditStore
+	alias    string
 	target
 	PublicDigest string `json:"reviewed_public_sha256,omitempty"`
 	Kind         string `json:"kind"`
@@ -60,11 +63,11 @@ func loadConnectors(path string) (connectors, error) {
 		if c.PublicDigest != "" && (c.Kind != "document" || !isHexSize(c.PublicDigest, 32)) {
 			return nil, errConnector
 		}
-		if !c.normalize(u) {
+		if (c.LeaseURL != "" && !secureEndpoint(c.LeaseURL)) || !c.normalize(u) {
 			return nil, errConnector
 		}
 		switch c.Kind {
-		case "document", "mail_read", "github_read", "postgrest_view", "cloud_read":
+		case "github_issue", "record_delete", "cloud_change", "document", "mail_read", "github_read", "postgrest_view", "cloud_read":
 		case "graph_send":
 			if !strings.HasSuffix(u.Path, "/sendMail") {
 				return nil, errConnector
@@ -82,7 +85,7 @@ func loadConnectors(path string) (connectors, error) {
 		normalized, _ := json.Marshal(c)
 		digest := sha256.Sum256(normalized)
 		c.revision = "enterprise-v1-" + hex.EncodeToString(digest[:])
-		c.client = &http.Client{Timeout: 2500 * time.Millisecond, Transport: &http.Transport{MaxConnsPerHost: 8, MaxResponseHeaderBytes: 16384, IdleConnTimeout: 30 * time.Second}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		c.client = &http.Client{Timeout: 2500 * time.Millisecond, Transport: &http.Transport{DisableKeepAlives: c.write(), MaxConnsPerHost: 8, MaxResponseHeaderBytes: 16384, IdleConnTimeout: 30 * time.Second}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	return all, nil
 }
@@ -94,7 +97,9 @@ func (c *connector) labels() (confidentiality, integrity) {
 	return confidential, untrusted
 }
 
-func (c *connector) write() bool { return c.Kind == "graph_send" || c.Kind == "github_merge" }
+func (c *connector) write() bool {
+	return c.Kind == "github_issue" || c.Kind == "record_delete" || c.Kind == "cloud_change" || c.Kind == "graph_send" || c.Kind == "github_merge"
+}
 
 func (c *connector) token() (string, error) {
 	f, e := os.Open(c.Credential)
@@ -128,7 +133,10 @@ func (all connectors) ready(context.Context) error {
 	return nil
 }
 
-func (c *connector) reserve() error {
+func (c *connector) reserve(ctx context.Context) error {
+	if c.audit != nil {
+		return c.audit.reserve(ctx, c.alias, c.PerMinute)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := time.Now()
@@ -146,11 +154,40 @@ func (c *connector) reserve() error {
 func (c *connector) request(ctx context.Context, operation, text string) (string, error) {
 	token, e := c.token()
 	if e != nil {
-		return "", errConnector
+		return "", errPrecondition
+	}
+	bootstrap := token
+	token, expires, e := c.lease(ctx, bootstrap)
+	if e != nil {
+		return "", errPrecondition
+	}
+	if c.audit != nil {
+		id, err := randomAuditID()
+		if err != nil {
+			return "", errPrecondition
+		}
+		if h := sessionHistory(ctx); h != nil {
+			id = h.Root
+		}
+		ev := auditEvent{Tenant: c.Tenant, User: c.Owner, Task: c.Purpose, CredentialExpiry: expires, Operation: "credential_acquired", Stage: "credential", Resource: c.alias, RequestID: id, ToolRevision: c.revision, RequestDigest: c.audit.fingerprint("credential", []byte(token))}
+		if c.audit.append(ctx, ev) != nil {
+			return "", errPrecondition
+		}
+	}
+	if !recheck(ctx) {
+		return "", errAccess
 	}
 	method := http.MethodGet
 	var body []byte
 	switch c.Kind {
+	case "github_issue":
+		method = http.MethodPost
+		body, _ = json.Marshal(map[string]string{"title": "Reviewed AgentBound issue", "body": text})
+	case "record_delete":
+		method = http.MethodDelete
+	case "cloud_change":
+		method = http.MethodPatch
+		body, _ = json.Marshal(map[string]string{"environment": c.Environment, "resource": c.Record, "change": text})
 	case "github_merge":
 		method = http.MethodPut
 		body, _ = json.Marshal(map[string]string{"sha": c.SHA, "target_branch": c.Branch, "target_revision": c.Revision})
@@ -163,11 +200,11 @@ func (c *connector) request(ctx context.Context, operation, text string) (string
 		body, _ = json.Marshal(map[string]any{"message": map[string]any{"subject": "Reviewed AgentBound delivery", "body": map[string]string{"contentType": "Text", "content": text}, "toRecipients": recipients}})
 	}
 	if c.write() && !isHexSize(operation, 16) {
-		return "", errConnector
+		return "", errPrecondition
 	}
 	req, e := http.NewRequestWithContext(ctx, method, c.URL, bytes.NewReader(body))
 	if e != nil {
-		return "", errConnector
+		return "", errPrecondition
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	if c.Contract == "conditional-v1" {
@@ -182,19 +219,28 @@ func (c *connector) request(ctx context.Context, operation, text string) (string
 		// Suppress implicit transport retries on ambiguous writes.
 		req.GetBody = nil
 	}
+	if !recheck(ctx) || expires != 0 && expires <= time.Now().Unix() {
+		return "", errPrecondition
+	}
 	res, e := c.client.Do(req)
 	if e != nil {
 		return "", errConnector
 	}
 	defer res.Body.Close()
+	if c.Contract == "conditional-v1" && res.StatusCode == http.StatusPreconditionFailed {
+		return "", errPrecondition
+	}
 	if c.Kind == "graph_send" && res.StatusCode == 202 {
 		return "", nil
 	}
-	if res.StatusCode != 200 {
+	if c.Kind == "github_issue" && res.StatusCode == 201 || (c.Kind == "cloud_change" || c.Kind == "record_delete") && res.StatusCode == 204 {
+		return "", nil
+	}
+	if c.Kind == "cloud_change" || c.Kind == "record_delete" || c.Kind == "github_issue" || res.StatusCode != 200 {
 		return "", errConnector
 	}
 	raw, e := io.ReadAll(io.LimitReader(res.Body, 32769))
-	if e != nil || len(raw) > 32768 || len(raw) == 0 || !utf8.Valid(raw) || bytes.Contains(raw, []byte(token)) {
+	if e != nil || len(raw) > 32768 || len(raw) == 0 || !utf8.Valid(raw) || bytes.Contains(raw, []byte(bootstrap)) || bytes.Contains(raw, []byte(token)) {
 		return "", errConnector
 	}
 	if c.Kind == "graph_send" {
@@ -216,7 +262,7 @@ func (c *connector) read(ctx context.Context, f *flowRuntime, d delegation, key 
 	if c.write() || !c.matches(d) {
 		return nil, errFlowInput
 	}
-	if e := c.reserve(); e != nil {
+	if e := c.reserve(ctx); e != nil {
 		return nil, e
 	}
 	text, e := c.request(ctx, "", "")

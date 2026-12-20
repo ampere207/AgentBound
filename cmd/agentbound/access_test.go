@@ -74,6 +74,25 @@ func TestOAuthRolePolicy(t *testing.T) {
 	active = true
 	save(bytes.Replace(raw, []byte(`"revoked_tokens": []`), []byte(`"revoked_tokens": ["grant1"]`), 1))
 	check("public/welcome", 403)
+	c.NotBefore = time.Now().Unix() - 1
+	var registered accessPolicy
+	if json.Unmarshal(raw, &registered) != nil {
+		t.Fatal("policy")
+	}
+	registered.Grants = map[string]delegation{c.ID: c}
+	saveRegistered := func() { body, _ := json.Marshal(registered); save(body) }
+	saveRegistered()
+	v := verifier{issuer: c.Issuer, remote: i, key: make([]byte, 32), registration: path}
+	r := httptest.NewRequest("POST", "/", nil)
+	r.Header.Set("Authorization", "Bearer opaque")
+	if _, e := v.authenticate(r, time.Now()); e != nil {
+		t.Fatal("registered OAuth grant", e)
+	}
+	registered.Sessions = []string{c.Session}
+	saveRegistered()
+	if _, e := v.authenticate(r, time.Now()); e == nil {
+		t.Fatal("terminated OAuth session")
+	}
 	save([]byte("{}"))
 	check("public/welcome", 503)
 }

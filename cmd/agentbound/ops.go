@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -39,6 +40,9 @@ func registerOps(m *http.ServeMux, a *auditStore, s *approvalService, p *mcpProx
 		if t == "" {
 			delete(roles, role)
 			continue
+		}
+		if role == "tools" && !profileName.MatchString(os.Getenv("AGENTBOUND_TOOL_ADMIN_NAME")) {
+			return errAccess
 		}
 		if !isHexSize(t, 32) || seen[strings.ToLower(t)] || a == nil || role == "policy" && rules.accessPath == "" {
 			return errors.New("operator roles require audit, distinct credentials and a configured policy for policy administration")
@@ -152,7 +156,18 @@ func (o *operations) run(ctx context.Context, w http.ResponseWriter, r *http.Req
 						if !isHexSize(changed, 32) {
 							changed = ""
 						}
-						tools = append(tools, map[string]any{"name": key, "server": s.Name, "pin": pin, "observed": changed, "quarantined": !os.IsNotExist(e)})
+						quarantined := !os.IsNotExist(e)
+						if o.proxy.audit != nil {
+							var active bool
+							var observed string
+							e = o.audit.db.QueryRowContext(ctx, "SELECT quarantined,observed FROM agentbound_tools WHERE alias=$1", key).Scan(&active, &observed)
+							if e == nil {
+								changed, quarantined = observed, active || quarantined
+							} else if !errors.Is(e, sql.ErrNoRows) {
+								return nil, e
+							}
+						}
+						tools = append(tools, map[string]any{"name": key, "server": s.Name, "pin": pin, "observed": changed, "quarantined": quarantined})
 					}
 				}
 			}
@@ -172,6 +187,12 @@ func (o *operations) run(ctx context.Context, w http.ResponseWriter, r *http.Req
 	b, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if e != nil {
 		return nil, e
+	}
+	if role == "tools" && path == "history" {
+		if server, _ := o.proxy.resolve(string(b)); server == nil {
+			return nil, errAccess
+		}
+		return o.audit.definitionHistory(ctx, string(b))
 	}
 	if role == "observer" {
 		switch path {
@@ -206,6 +227,12 @@ func (o *operations) run(ctx context.Context, w http.ResponseWriter, r *http.Req
 		return nil, e
 	}
 	a.event.User = role + "_admin"
+	if role == "tools" {
+		a.event.User = os.Getenv("AGENTBOUND_TOOL_ADMIN_NAME")
+		if !profileName.MatchString(a.event.User) {
+			return nil, errAccess
+		}
+	}
 	pin := r.Header.Get("If-Match")
 	if role == "policy" && path == "rollback" {
 		if len(b) > 128 {

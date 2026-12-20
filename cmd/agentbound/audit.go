@@ -21,9 +21,10 @@ type auditStore struct {
 }
 
 type auditEvent struct {
-	Previous   string `json:"previous_decision,omitempty"`
-	Generation int64  `json:"generation,omitempty"`
-	Parent     string `json:"parent_request,omitempty"`
+	CredentialExpiry int64  `json:"credential_expiry,omitempty"`
+	Previous         string `json:"previous_decision,omitempty"`
+	Generation       int64  `json:"generation,omitempty"`
+	Parent           string `json:"parent_request,omitempty"`
 
 	PolicyUS        int64  `json:"policy_us,omitempty"`
 	Gate            string `json:"gate,omitempty"`
@@ -90,7 +91,7 @@ func (s *auditStore) init(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(594135739)`); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, historyDDL+`CREATE TABLE IF NOT EXISTS agentbound_versions (revision text PRIMARY KEY, document bytea NOT NULL, archived_at timestamptz NOT NULL DEFAULT now());CREATE TABLE IF NOT EXISTS agentbound_audit_ledger (
+	if _, err := tx.ExecContext(ctx, quotaDDL+trustDDL+historyDDL+`CREATE TABLE IF NOT EXISTS agentbound_versions (revision text PRIMARY KEY, document bytea NOT NULL, archived_at timestamptz NOT NULL DEFAULT now());CREATE TABLE IF NOT EXISTS agentbound_audit_ledger (
 		singleton boolean PRIMARY KEY CHECK (singleton), id text NOT NULL
 	);
 	CREATE TABLE IF NOT EXISTS agentbound_audit_events (

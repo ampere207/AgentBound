@@ -20,6 +20,7 @@ import (
 const approvalLifetime = 2 * time.Minute
 
 type approvalBinding struct {
+	RegistryRevision    int64    `json:"registry_revision,omitempty"`
 	Target              *target  `json:"target,omitempty"`
 	Risk                string   `json:"risk"`
 	Influence           string   `json:"influence,omitempty"`
@@ -70,7 +71,7 @@ func (s approvalStore) init(ctx context.Context) error {
  approval text NOT NULL, state text NOT NULL, actor text NOT NULL, reason text NOT NULL, at timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY(approval,state));
  CREATE OR REPLACE VIEW agentbound_review_history AS
  SELECT * FROM agentbound_review_events UNION ALL
- SELECT id,'expired','runtime','deadline',expires_at FROM agentbound_approvals WHERE expires_at<=now() AND state IN ('pending','approved');`)
+ SELECT id,'expired','runtime','deadline',expires_at FROM agentbound_approvals WHERE expires_at<=now() AND state IN ('pending','approved');`+operationDDL)
 	return err
 }
 
@@ -81,8 +82,9 @@ func (s approvalStore) create(ctx context.Context, digest string, request []byte
 	}
 	id := hex.EncodeToString(key[:])
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO agentbound_approvals (id, digest, request, state, expires_at)
-		VALUES ($1, $2, $3, 'pending', $4)`, id, digest, json.RawMessage(request), expires)
+		WITH created AS (INSERT INTO agentbound_approvals (id, digest, request, state, expires_at)
+        VALUES ($1, $2, $3, 'pending', $4) RETURNING id)
+        INSERT INTO agentbound_review_events(approval,state,actor,reason) SELECT id,'pending','runtime','review_requested' FROM created`, id, digest, json.RawMessage(request), expires)
 	return id, err
 }
 
@@ -206,13 +208,32 @@ func (s *approvalService) invoke(ctx context.Context, claims delegation, p propo
 		return deny(http.StatusServiceUnavailable, "approvals_unavailable")
 	}
 	c := s.flows.connectors[p.Arguments.Resource]
-	if p.Tool != "flow_deliver" || (c == nil && (p.Arguments.Resource != "sink/reviewed" || s.broker == nil)) || c != nil && !c.write() {
+	mcp := p.Tool == "mcp_call"
+	server, name := s.flows.proxy.resolve(p.Arguments.Resource)
+	if mcp && (server == nil || !server.isWrite(name) || !claims.Attested || len(claims.Context) > 0) {
+		return deny(403, "unverified_mcp")
+	}
+	if !mcp && (p.Tool != "flow_deliver" || (c == nil && (p.Arguments.Resource != "sink/reviewed" || s.broker == nil)) || c != nil && !c.write()) {
 		return deny(http.StatusForbidden, "approval_not_applicable")
 	}
 	if len(ids) > 1 || (len(ids) == 1 && !isHexSize(ids[0], 16)) {
 		return deny(http.StatusBadRequest, "invalid_approval_id")
 	}
-	data, err := s.flows.prepareDelivery(ctx, claims, p.Arguments)
+	var data flowData
+	var err error
+	if mcp {
+		h := sessionHistory(ctx)
+		if h == nil || h.Level != public || h.Trust != trusted {
+			return deny(403, "unverified_tool_selection")
+		}
+		data = flowData{integrity: trusted, expires: h.Until, provenance: h.Sources}
+		_, err = s.flows.proxy.dispatch(ctx, p.Arguments, "", true, 0)
+		if err != nil {
+			return deny(403, "tool_unavailable")
+		}
+	} else {
+		data, err = s.flows.prepareDelivery(ctx, claims, p.Arguments)
+	}
 	if err != nil {
 		var reason *flowDenial
 		if errors.As(err, &reason) {
@@ -228,7 +249,18 @@ func (s *approvalService) invoke(ctx context.Context, claims delegation, p propo
 	if h := sessionHistory(ctx); h != nil {
 		binding.Influence = h.Evidence
 	}
-	if c != nil {
+	if mcp {
+		binding.Kind = "mcp_call"
+		binding.Destination = server.URL
+		if binding.Destination == "" {
+			binding.Destination = server.Name
+		}
+		binding.ToolRevision = server.identity()
+		a := s.flows.proxy.audit
+		if a == nil || a.db.QueryRowContext(ctx, "SELECT revision FROM agentbound_tools WHERE alias=$1 AND identity=$2 AND NOT quarantined", p.Arguments.Resource, binding.ToolRevision).Scan(&binding.RegistryRevision) != nil {
+			return deny(403, "tool_unavailable")
+		}
+	} else if c != nil {
 		if !c.matches(claims) {
 			return deny(403, "target_mismatch")
 		}
@@ -258,14 +290,14 @@ func (s *approvalService) invoke(ctx context.Context, claims delegation, p propo
 		return deny(403, "expired_grant")
 	}
 	if c != nil {
-		if c.reserve() != nil {
+		if c.reserve(ctx) != nil {
 			return deny(429, "connector_rate_limit")
 		}
 	}
 	if !recheck(ctx) {
 		return deny(403, "authority_changed")
 	}
-	ok, err := s.store.transition(ctx, ids[0], digest, "approved", "consumed")
+	ok, err := s.store.dispatch(ctx, ids[0], digest)
 	if err != nil {
 		return deny(http.StatusServiceUnavailable, "approvals_unavailable")
 	}
@@ -274,7 +306,10 @@ func (s *approvalService) invoke(ctx context.Context, claims delegation, p propo
 	}
 
 	var result json.RawMessage
-	if c != nil {
+	if mcp {
+		_, err = s.flows.proxy.dispatch(ctx, p.Arguments, ids[0], false, binding.RegistryRevision)
+		result, _ = json.Marshal(map[string]string{"completed": p.Arguments.Resource, "operation_id": ids[0]})
+	} else if c != nil {
 		_, err = c.request(ctx, ids[0], data.text)
 		result, _ = json.Marshal(map[string]string{"accepted_by": p.Arguments.Resource, "operation_id": ids[0]})
 	} else {
@@ -282,7 +317,25 @@ func (s *approvalService) invoke(ctx context.Context, claims delegation, p propo
 	}
 
 	if err != nil {
-		return deny(http.StatusBadGateway, "execution_failed")
+		var limit *flowDenial
+		if errors.Is(err, errPrecondition) || errors.Is(err, errAccess) || errors.Is(err, errToolQuarantined) || errors.Is(err, errToolArguments) || errors.As(err, &limit) {
+			if s.store.finish(ids[0], "rejected") != nil {
+				return deny(503, "delivery_uncertain")
+			}
+			if limit != nil {
+				return deny(limit.status, limit.reason)
+			}
+			return deny(409, "dispatch_rejected")
+		}
+		_ = s.store.finish(ids[0], "uncertain")
+		return deny(http.StatusBadGateway, "delivery_uncertain")
+	}
+	outcome := "confirmed"
+	if c != nil && c.Kind == "graph_send" {
+		outcome = "uncertain"
+	}
+	if s.store.finish(ids[0], outcome) != nil {
+		return deny(503, "delivery_uncertain")
 	}
 	d.Decision, d.Reason, d.Result = "allow", "approved", result
 	return http.StatusOK, d
@@ -330,7 +383,7 @@ func configureApprovals(flows *flowRuntime) (*approvalService, error) {
 	}
 	var broker *credentialBroker
 	var err error
-	if destination != "" || token != "" || len(flows.connectors) == 0 {
+	if destination != "" || token != "" || flows.accessPath == "" && len(flows.connectors) == 0 {
 		broker, err = newCredentialBroker(destination, token)
 		if err != nil {
 			return nil, err

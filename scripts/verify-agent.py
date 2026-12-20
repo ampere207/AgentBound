@@ -1,6 +1,9 @@
 """Synthetic loopback smoke for provider, registered stdio MCP and protected flow."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import hashlib
 import os
 from pathlib import Path
 import secrets
@@ -49,11 +52,12 @@ class Provider(BaseHTTPRequestHandler):
 def claims_for_test():
 
     claims = dict(iss="test", aud="agentbound-gateway", sub="review-agent",
-                  user="analyst", tenant="lab", task="triage", jti="demo", sid="s",
+                  user="analyst", attested=True, tenant="lab", task="triage", jti="demo", sid="s",
                   nbf=int(time.time())-1, exp=int(time.time()) + 60, scopes=[
                       {"tool": tool, "resource": resource}
                       for tool, resource in [
                           ("mcp_call", "docs__fixture_read"),
+                          ("mcp_call", "review__fixture_read"),
                           ("flow_model", "model/agent"),
                           ("flow_deliver", "sink/internal"),
 
@@ -64,23 +68,34 @@ def claims_for_test():
 def check(binary, folder, port):
     registry = Path(folder) / "registry.json"
     registry.write_text(json.dumps({"state": folder, "servers": {"docs": {
-        "name": "agentbound-fixture", "command": [binary, "fixture"],
+        "name": "agentbound-fixture", "read_only": True, "executable_sha256": hashlib.sha256(Path(binary).read_bytes()).hexdigest(), "command": [binary, "fixture"],
         "agent_reads": {"fixture_read": {"resource": "public/welcome"}},
         "pins": {"fixture_read": "f692fdb7a886522780203e825e0ff6c61a23be96511bcc59b48bef556ec6b08d"}
     }}}))
+    catalog = json.loads(registry.read_text())
+    protected = dict(catalog["servers"]["docs"], pins=catalog["servers"]["docs"]["pins"].copy())
+    del protected["read_only"], protected["agent_reads"]
+    protected["writes"] = ["fixture_read"]
+    catalog["servers"]["review"] = protected
+    registry.write_text(json.dumps(catalog))
+    reviewer = secrets.token_hex(32)
+    reviews = Path(folder) / "reviewers"
+    reviews.write_text(json.dumps([dict(name="operator", tenant="lab", risk="high",
+        resources=["review__fixture_read"], token_sha256=hashlib.sha256(reviewer.encode()).hexdigest())]))
     key = secrets.token_bytes(32)
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        address = f"127.0.0.1:{sock.getsockname()[1]}"
     env = dict(AGENTBOUND_ISSUER="test", AGENTBOUND_DELEGATION_KEY=key.hex(),
-               AGENTBOUND_LISTEN=address, AGENTBOUND_MCP_REGISTRY=str(registry),
+               AGENTBOUND_MCP_REGISTRY=str(registry),
+               AGENTBOUND_TOOL_ADMIN_NAME="administrator", AGENTBOUND_TOOL_ADMIN_TOKEN=secrets.token_hex(32),
                AGENTBOUND_MODEL_URL=f"http://127.0.0.1:{port}/chat",
                AGENTBOUND_MODEL_TOKEN="synthetic-provider", AGENTBOUND_MODEL_NAME="synthetic",
                AGENTBOUND_MODEL_CLEARANCE="confidential",
                AGENTBOUND_AUDIT_DATABASE_URL=os.environ["AGENTBOUND_TEST_APPROVAL_DATABASE_URL"],
-               AGENTBOUND_ACCESS_POLICY="examples/access.json")
+               AGENTBOUND_APPROVAL_DATABASE_URL=os.environ["AGENTBOUND_TEST_APPROVAL_DATABASE_URL"],
+               AGENTBOUND_REVIEWERS=str(reviews))
     grant = claims_for_test()
     access = json.loads(Path("examples/access.json").read_text())
+    access["roles"]["research"].append(dict(effect="allow", task="triage", tool="mcp_call",
+        resource="review__fixture_read", arguments={"resource": ["public/welcome"]}))
     access["grants"] = {"demo": grant}
     policy = Path(folder)/"policy.json"
     policy.write_text(json.dumps(access))
@@ -89,23 +104,34 @@ def check(binary, folder, port):
     ring.chmod(0o600)
     env.update(AGENTBOUND_KEY_RING=str(ring),AGENTBOUND_ACCESS_POLICY=str(policy))
     token = subprocess.check_output([binary,"issue","demo"],env=env,text=True).strip()
-    gateway = subprocess.Popen([binary], env=env)
-    try:
+    @contextmanager
+    def replica():
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            address = f"127.0.0.1:{sock.getsockname()[1]}"
+        gateway = subprocess.Popen([binary], env=dict(env, AGENTBOUND_LISTEN=address))
         url = "http://" + address
-        for _ in range(50):
-            if gateway.poll() is not None:
-                raise RuntimeError("gateway failed to start")
-            try:
-                with urlopen(url + "/readyz", timeout=1) as ready:
-                    if ready.status == 204:
-                        break
-            except OSError:
-                time.sleep(.1)
-        else:
-            raise RuntimeError("gateway unavailable")
+        try:
+            for _ in range(80):
+                if gateway.poll() is not None:
+                    raise RuntimeError("gateway failed to start")
+                try:
+                    with urlopen(url + "/readyz", timeout=1) as ready:
+                        if ready.status == 204:
+                            break
+                except OSError:
+                    time.sleep(.1)
+            else:
+                raise RuntimeError("gateway unavailable")
+            yield url
+        finally:
+            gateway.terminate()
+            gateway.wait(timeout=5)
+
+    with replica() as url:
         client = AgentBoundClient(url, token, "s")
-        def rpc(method, params):
-            query = Request(url+"/mcp", json.dumps(dict(
+        def rpc(method, params, endpoint=url):
+            query = Request(endpoint+"/mcp", json.dumps(dict(
                 jsonrpc="2.0", id=1, method=method, params=params)).encode(),
                 headers={"Content-Type": "application/json", "Authorization": "Bearer "+token,
                          "X-AgentBound-Session": "s"})
@@ -113,6 +139,26 @@ def check(binary, folder, port):
                 return json.load(reply)["result"]
 
         assert rpc("tools/list", {})["tools"][0]["name"] == "docs__fixture_read"
+        args = {"resource": "public/welcome"}
+        pending = rpc("tools/call", dict(name="review__fixture_read", arguments=args))
+        op = pending["structuredContent"]["approval_id"]
+        review_url = url + "/v1/approvals/" + op
+        headers = {"Authorization": "Bearer " + reviewer}
+        with urlopen(Request(review_url, headers=headers), timeout=5) as reply:
+            record = json.load(reply)
+        headers.update({"If-Match": '"' + record["digest"] + '"', "X-Review-Reason": "verified"})
+        with urlopen(Request(review_url, headers=headers, method="POST"), timeout=5) as reply:
+            assert reply.status == 204
+        def retry(endpoint):
+            try:
+                reply = AgentBoundClient(endpoint, token, "s").mcp_call("review__fixture_read", args, approval_id=op)
+                return reply["operation_id"] == op
+            except InvocationError as exc:
+                assert exc.status == 403
+                return False
+
+        with replica() as second, ThreadPoolExecutor(2) as workers:
+            assert sum(workers.map(retry, [url, second])) == 1
         tool = rpc("tools/call", dict(name="docs__fixture_read", arguments={"resource": "public/welcome"}))
         assert "Synthetic fixture result" not in json.dumps(tool)
         result = client.run_agent("summarize", [tool["structuredContent"]["artifact"]])
@@ -134,10 +180,27 @@ def check(binary, folder, port):
             assert exc.status == 400 and Provider.calls == 3
         else:
             raise AssertionError("agent changed operator-owned arguments")
-        print("Protected MCP, model context and managed access smoke passed")
-    finally:
-        gateway.terminate()
-        gateway.wait(timeout=5)
+        # A second gateway observes a mismatch against its reviewed catalog.
+        pins = catalog["servers"]["review"]["pins"]
+        expected = pins["fixture_read"]
+        pins["fixture_read"] = "0" * 64
+        registry.write_text(json.dumps(catalog))
+        def listed(endpoint):
+            return [t["name"] for t in rpc("tools/list", {}, endpoint)["tools"]]
+
+        with replica() as second:
+            assert "review__fixture_read" not in listed(second)
+            assert "review__fixture_read" not in listed(url)
+        pins["fixture_read"] = expected
+        registry.write_text(json.dumps(catalog))
+        with replica() as restarted:
+            assert "review__fixture_read" not in listed(restarted)
+            approve = Request(restarted + "/v1/ops/reapprove", data=b"review__fixture_read",
+                headers={"Authorization": "Bearer " + env["AGENTBOUND_TOOL_ADMIN_TOKEN"], "If-Match": expected})
+            with urlopen(approve, timeout=5) as reply:
+                assert reply.status == 200
+            assert "review__fixture_read" in listed(url)
+        print("Managed MCP, inference, two-gateway review and persistent quarantine passed")
 
 
 if __name__ == "__main__":

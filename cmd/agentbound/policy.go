@@ -13,9 +13,10 @@ import (
 //go:embed policy.rego
 var policyModule string
 
-const policyRevision = "agent-v12"
+const policyRevision = "agent-v13"
 
 type policy struct {
+	proxy      *mcpProxy
 	connectors connectors
 	accessPath string
 	snapshot   *accessPolicy
@@ -44,6 +45,15 @@ func newPolicy(ctx context.Context) (policy, error) {
 
 func (p policy) evaluate(ctx context.Context, claims delegation, session string, request proposal) (decision, error) {
 	mode := ""
+	if request.Tool == "mcp_call" && p.proxy != nil {
+		server, tool := p.proxy.resolve(request.Arguments.Resource)
+		if server == nil || (!server.ReadOnly && !server.isWrite(tool)) {
+			return decision{Decision: "deny", Reason: "unclassified_mcp", PolicyRevision: policyRevision}, nil
+		}
+		if server.isWrite(tool) {
+			mode = "mcp_write"
+		}
+	}
 	if c := p.connectors[request.Arguments.Resource]; c != nil {
 		if !c.matches(claims) {
 			return decision{Decision: "deny", Reason: "target_mismatch", PolicyRevision: policyRevision}, nil

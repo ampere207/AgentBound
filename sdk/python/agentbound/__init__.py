@@ -110,9 +110,9 @@ class AgentBoundClient:
             raise ValueError("unknown context source")
         return self.invoke("flow_ingest", {"resource": "context/" + source, "task": text})
 
-    def mcp_call(self, resource: str, params: dict) -> dict:
+    def mcp_call(self, resource: str, params: dict, *, approval_id: str | None = None) -> dict:
         """Return the gateway-owned artifact for a registered MCP tool result."""
-        return self.invoke("mcp_call", {"resource": resource, "params": params})
+        return self.invoke("mcp_call", {"resource": resource, "params": params}, approval_id=approval_id)
 
     def read_enterprise(self, alias: str) -> dict:
         """Read a fixed registered source into a protected artifact."""

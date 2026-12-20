@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,15 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 4 && os.Args[1] == "probe" {
+		_, fileErr := os.ReadFile(os.Args[2])
+		_, netErr := net.DialTimeout("tcp", os.Args[3], time.Second)
+		if fileErr == nil || netErr == nil || os.Getenv("TEST_PRIVATE") != "" || os.WriteFile("/test", nil, 0600) == nil {
+			os.Exit(1)
+		}
+		os.Stdout.WriteString("isolated")
+		os.Exit(0)
+	}
 	if len(os.Args) == 2 && os.Args[1] == "fixture" {
 		if err := serveFixture(os.Stdin, os.Stdout); err != nil {
 			os.Exit(1)

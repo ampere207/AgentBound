@@ -21,6 +21,9 @@ decision := {"effect": "deny", "reason": "session_mismatch"} if {
 } else := {"effect": "require_approval", "reason": "human_approval_required"} if {
 	input.proposal.tool == "flow_deliver"
 	input.proposal.arguments.resource == "sink/reviewed"
+} else := {"effect":"require_approval","reason":"mcp_review"} if {
+ input.connector=="mcp_write"
+ input.proposal.tool=="mcp_call"
 } else := {"effect": "allow", "reason": "mcp_policy"} if {
 	input.proposal.tool == "mcp_call"
 } else := {"effect": "allow", "reason": "flow_policy"} if {
