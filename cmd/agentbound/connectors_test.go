@@ -43,7 +43,7 @@ func TestEnterpriseBoundary(t *testing.T) {
 	ctx := context.Background()
 	f := newFlowRuntime()
 	f.connectors = all
-	d := delegation{Session: "s", ExpiresAt: time.Now().Unix() + 90}
+	d := delegation{Tenant: "lab", Task: "triage", User: "analyst", Session: "s", ExpiresAt: time.Now().Unix() + 90}
 	rules, err := newPolicy(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +143,7 @@ func TestAmbiguousEnterpriseDelivery(t *testing.T) {
 	if e = s.store.init(ctx); e != nil {
 		t.Fatal(e)
 	}
-	principal := delegation{Agent: "agent", Session: "s", ExpiresAt: time.Now().Unix() + 90}
+	principal := delegation{Tenant: "lab", Task: "triage", User: "analyst", Agent: "agent", Session: "s", ExpiresAt: time.Now().Unix() + 90}
 	c := f.connectors["enterprise/notify"]
 	calls := 0
 	c.client.Transport = testTransport(func(*http.Request) (*http.Response, error) { calls++; return nil, errors.New("lost acknowledgement") })
@@ -213,7 +213,7 @@ func TestReviewedDocumentDrift(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(text))}, nil
 	})
 	f := newFlowRuntime()
-	d := delegation{Session: "synthetic", ExpiresAt: time.Now().Unix() + 60}
+	d := delegation{Tenant: "lab", Task: "triage", User: "analyst", Session: "synthetic", ExpiresAt: time.Now().Unix() + 60}
 	read := func() (json.RawMessage, error) { return c.read(context.Background(), f, d, "enterprise/document") }
 	raw, e := read()
 	if e != nil || !strings.Contains(string(raw), `"integrity":"trusted"`) || !strings.Contains(string(raw), `"confidentiality":"public"`) {

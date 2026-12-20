@@ -64,6 +64,14 @@ func TestApprovalLifecycle(t *testing.T) {
 	})
 	reviewer := strings.Repeat("cd", 32)
 	service := &approvalService{store: store, reviewer: reviewer, flows: flows, broker: broker}
+	secondDB, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer secondDB.Close()
+	second := *service
+	second.store = approvalStore{secondDB}
+	var alternate atomic.Int32
 	gateway := invokeTool(auth, rules, service, nil, "", func(context.Context, delegation, proposal) (json.RawMessage, error) {
 		return nil, fmt.Errorf("ordinary dispatch used for reviewed operation")
 	})
@@ -88,7 +96,11 @@ func TestApprovalLifecycle(t *testing.T) {
 			req.Header.Set("X-AgentBound-Approval", approvalID)
 		}
 		w := httptest.NewRecorder()
-		gateway.ServeHTTP(w, req)
+		if approvalID != "" && alternate.Add(1)%2 == 1 {
+			invokeTool(auth, rules, &second, nil, "", flows.execute).ServeHTTP(w, req)
+		} else {
+			gateway.ServeHTTP(w, req)
+		}
 		return w
 	}
 	review := func(method, id, credential, digest string) *httptest.ResponseRecorder {

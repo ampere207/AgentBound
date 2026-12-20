@@ -90,7 +90,7 @@ func (s *auditStore) init(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(594135739)`); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, historyDDL+`CREATE TABLE IF NOT EXISTS agentbound_audit_ledger (
+	if _, err := tx.ExecContext(ctx, historyDDL+`CREATE TABLE IF NOT EXISTS agentbound_versions (revision text PRIMARY KEY, document bytea NOT NULL, archived_at timestamptz NOT NULL DEFAULT now());CREATE TABLE IF NOT EXISTS agentbound_audit_ledger (
 		singleton boolean PRIMARY KEY CHECK (singleton), id text NOT NULL
 	);
 	CREATE TABLE IF NOT EXISTS agentbound_audit_events (

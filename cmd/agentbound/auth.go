@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -21,6 +22,7 @@ type capability struct {
 }
 
 type delegation struct {
+	Parent     string `json:"parent,omitempty"`
 	Attested   bool   `json:"attested,omitempty"`
 	PublicTask string `json:"public_task_sha256,omitempty"`
 
@@ -39,9 +41,11 @@ type delegation struct {
 }
 
 type verifier struct {
-	remote *introspector
-	issuer string
-	key    []byte
+	ring         string
+	registration string
+	remote       *introspector
+	issuer       string
+	key          []byte
 }
 
 var errDelegation = errors.New("invalid delegation")
@@ -75,7 +79,17 @@ func (v verifier) authenticate(r *http.Request, now time.Time) (delegation, erro
 	if err != nil {
 		return claims, errDelegation
 	}
-	mac := hmac.New(sha256.New, v.key)
+	key := v.key
+	if v.ring != "" {
+		ring, e := loadRing(v.ring)
+		var fields struct{ Kid string }
+		raw, err := decode(parts[0])
+		if err != nil || e != nil || json.Unmarshal(raw, &fields) != nil || ring.Keys[fields.Kid] == "" {
+			return claims, errDelegation
+		}
+		key, _ = hex.DecodeString(ring.Keys[fields.Kid])
+	}
+	mac := hmac.New(sha256.New, key)
 	_, _ = mac.Write([]byte(parts[0] + "." + parts[1]))
 	if !hmac.Equal(signature, mac.Sum(nil)) {
 		return claims, errDelegation
@@ -85,16 +99,16 @@ func (v verifier) authenticate(r *http.Request, now time.Time) (delegation, erro
 	if err != nil {
 		return claims, errDelegation
 	}
-	var algorithm, tokenType string
+	var algorithm, tokenType, kid string
 	decoder := json.NewDecoder(bytes.NewReader(header))
 	if err := readObject(decoder, map[string]func() error{
-		"alg": func() error { return decoder.Decode(&algorithm) },
+		"kid": func() error { return decoder.Decode(&kid) }, "alg": func() error { return decoder.Decode(&algorithm) },
 		"typ": func() error { return decoder.Decode(&tokenType) },
 	}); err != nil {
 		return claims, errDelegation
 	}
 	if _, err := decoder.Token(); err != io.EOF ||
-		algorithm != "HS256" || tokenType != "agentbound-delegation+jwt" {
+		(v.ring == "") != (kid == "") || algorithm != "HS256" || tokenType != "agentbound-delegation+jwt" {
 		return claims, errDelegation
 	}
 
@@ -111,6 +125,12 @@ func (v verifier) validate(claims delegation, now time.Time) (delegation, error)
 		strings.TrimSpace(claims.User) == "" || strings.TrimSpace(claims.Session) == "" ||
 		claims.ExpiresAt <= ts || claims.NotBefore > ts {
 		return delegation{}, errDelegation
+	}
+	if v.registration != "" {
+		a, e := readAccess(v.registration)
+		if e != nil || a == nil || !a.chain(claims, now) {
+			return delegation{}, errDelegation
+		}
 	}
 	return claims, nil
 }

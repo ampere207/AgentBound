@@ -20,6 +20,8 @@ import (
 const approvalLifetime = 2 * time.Minute
 
 type approvalBinding struct {
+	Target              *target  `json:"target,omitempty"`
+	Risk                string   `json:"risk"`
 	Influence           string   `json:"influence,omitempty"`
 	PublicContentSHA256 string   `json:"public_content_sha256,omitempty"`
 	Kind                string   `json:"kind,omitempty"`
@@ -63,7 +65,12 @@ func (s approvalStore) init(ctx context.Context) error {
  IF EXISTS (SELECT FROM pg_constraint WHERE conrelid='agentbound_approvals'::regclass AND conname='agentbound_approvals_state_check') THEN
  ALTER TABLE agentbound_approvals DROP CONSTRAINT agentbound_approvals_state_check,
  ADD CONSTRAINT review_states CHECK (state IN ('pending','approved','consumed','rejected','cancelled'));
- END IF; END $$;`)
+ END IF; END $$;
+ CREATE TABLE IF NOT EXISTS agentbound_review_events (
+ approval text NOT NULL, state text NOT NULL, actor text NOT NULL, reason text NOT NULL, at timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY(approval,state));
+ CREATE OR REPLACE VIEW agentbound_review_history AS
+ SELECT * FROM agentbound_review_events UNION ALL
+ SELECT id,'expired','runtime','deadline',expires_at FROM agentbound_approvals WHERE expires_at<=now() AND state IN ('pending','approved');`)
 	return err
 }
 
@@ -101,16 +108,18 @@ func (s approvalStore) transition(ctx context.Context, id, digest, from, to stri
 }
 
 type approvalService struct {
-	store    approvalStore
-	reviewer string
-	flows    *flowRuntime
-	broker   *credentialBroker
+	reviewFile string
+	store      approvalStore
+	reviewer   string
+	flows      *flowRuntime
+	broker     *credentialBroker
 }
 
 func (s *approvalService) review(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	if !matchesBearer(r, s.reviewer) {
+	actor, valid := s.who(r)
+	if !valid {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = json.NewEncoder(w).Encode(map[string]string{"reason": "invalid_reviewer"})
@@ -123,6 +132,20 @@ func (s *approvalService) review(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
+	if s.reviewFile != "" {
+		record, err := s.store.get(ctx, id)
+		if err != nil || !actor.permits(record.Request) {
+			w.WriteHeader(403)
+			return
+		}
+		if r.Method == "POST" {
+			reason := r.Header.Get("X-Review-Reason")
+			if len(r.Header.Values("X-Review-Reason")) != 1 || (reason != "verified" && reason != "risk" && reason != "withdrawn") {
+				w.WriteHeader(400)
+				return
+			}
+		}
+	}
 	if r.Method == http.MethodGet {
 		record, err := s.store.get(ctx, id)
 		switch {
@@ -152,7 +175,18 @@ func (s *approvalService) review(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
-	ok, err := s.store.transition(ctx, id, matches[0][1:65], from, to)
+	reason := r.Header.Get("X-Review-Reason")
+	if reason != "verified" && reason != "risk" && reason != "withdrawn" {
+		reason = "unspecified"
+	}
+	result, err := s.store.db.ExecContext(ctx, `WITH changed AS (
+ UPDATE agentbound_approvals SET state=$1 WHERE id=$2 AND digest=$3 AND state=$4 AND expires_at>clock_timestamp() RETURNING id)
+ INSERT INTO agentbound_review_events(approval,state,actor,reason) SELECT id,$1,$5,$6 FROM changed`, to, id, matches[0][1:65], from, actor.Name, reason)
+	var n int64
+	if err == nil {
+		n, err = result.RowsAffected()
+	}
+	ok := n == 1
 	switch {
 	case err != nil:
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -186,7 +220,7 @@ func (s *approvalService) invoke(ctx context.Context, claims delegation, p propo
 		}
 		return deny(http.StatusServiceUnavailable, "delivery_unavailable")
 	}
-	binding := approvalBinding{Tenant: claims.Tenant, Task: claims.Task, Context: claims.Context,
+	binding := approvalBinding{Risk: "high", Tenant: claims.Tenant, Task: claims.Task, Context: claims.Context,
 		Issuer: claims.Issuer, Agent: claims.Agent, User: claims.User, Session: claims.Session,
 		Proposal: p, Sources: data.provenance, Confidentiality: [...]string{"public", "internal", "confidential", "restricted"}[data.secrecy], Integrity: "trusted",
 		PolicyRevision: d.PolicyRevision,
@@ -195,6 +229,10 @@ func (s *approvalService) invoke(ctx context.Context, claims delegation, p propo
 		binding.Influence = h.Evidence
 	}
 	if c != nil {
+		if !c.matches(claims) {
+			return deny(403, "target_mismatch")
+		}
+		binding.Target = &c.target
 		content := sha256.Sum256([]byte(data.text))
 		binding.PublicContentSHA256 = hex.EncodeToString(content[:])
 		binding.Destination, binding.ToolRevision, binding.Kind, binding.Recipient, binding.SHA = c.URL, c.revision, c.Kind, c.Recipient, c.SHA
@@ -223,6 +261,9 @@ func (s *approvalService) invoke(ctx context.Context, claims delegation, p propo
 		if c.reserve() != nil {
 			return deny(429, "connector_rate_limit")
 		}
+	}
+	if !recheck(ctx) {
+		return deny(403, "authority_changed")
 	}
 	ok, err := s.store.transition(ctx, ids[0], digest, "approved", "consumed")
 	if err != nil {
@@ -278,11 +319,12 @@ func configureApprovals(flows *flowRuntime) (*approvalService, error) {
 	reviewer := os.Getenv("AGENTBOUND_REVIEWER_TOKEN")
 	destination := os.Getenv("AGENTBOUND_REVIEWED_SINK_URL")
 	token := os.Getenv("AGENTBOUND_SINK_TOKEN")
-	if dsn == "" && reviewer == "" && destination == "" && token == "" {
+	file := os.Getenv("AGENTBOUND_REVIEWERS")
+	if dsn == "" && file == "" && reviewer == "" && destination == "" && token == "" {
 		return nil, nil
 	}
 	signingKey := os.Getenv("AGENTBOUND_DELEGATION_KEY")
-	if dsn == "" || !isHexSize(reviewer, 32) || strings.EqualFold(reviewer, token) ||
+	if dsn == "" || (flows.accessPath != "" && file == "") || (file != "" && reviewer != "") || (file == "" && (!isHexSize(reviewer, 32) || strings.EqualFold(reviewer, token))) ||
 		strings.EqualFold(reviewer, signingKey) || strings.EqualFold(token, signingKey) {
 		return nil, errors.New("set the approval database URL and distinct reviewer, signing and sink credentials")
 	}
@@ -306,5 +348,5 @@ func configureApprovals(flows *flowRuntime) (*approvalService, error) {
 		_ = db.Close()
 		return nil, errors.New("could not initialize approval database")
 	}
-	return &approvalService{store: store, reviewer: reviewer, flows: flows, broker: broker}, nil
+	return &approvalService{reviewFile: file, store: store, reviewer: reviewer, flows: flows, broker: broker}, nil
 }

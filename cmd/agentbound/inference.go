@@ -170,6 +170,9 @@ func (m *inference) run(ctx context.Context, f *flowRuntime, c delegation, args 
 		if data.secrecy > m.clearance {
 			return nil, errProvenance
 		}
+		if !recheck(ctx) {
+			return nil, errProvenance
+		}
 		msg, err := m.complete(ctx, history, resources)
 		if h := sessionHistory(ctx); h != nil && err == nil {
 			h.Turns = append(h.Turns, h.store.fingerprint("inference-turn", []byte(digestOf([]any{turn, m.model, msg}))))

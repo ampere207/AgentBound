@@ -1,6 +1,4 @@
 """Synthetic loopback smoke for provider, registered stdio MCP and protected flow."""
-import base64
-import hmac
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
@@ -48,23 +46,19 @@ class Provider(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def issue(key):
-    def encode(b):
-        return base64.urlsafe_b64encode(b).rstrip(b"=")
+def claims_for_test():
 
-    header = {"alg": "HS256", "typ": "agentbound-delegation+jwt"}
     claims = dict(iss="test", aud="agentbound-gateway", sub="review-agent",
                   user="analyst", tenant="lab", task="triage", jti="demo", sid="s",
-                  exp=int(time.time()) + 60, scopes=[
+                  nbf=int(time.time())-1, exp=int(time.time()) + 60, scopes=[
                       {"tool": tool, "resource": resource}
                       for tool, resource in [
                           ("mcp_call", "docs__fixture_read"),
                           ("flow_model", "model/agent"),
                           ("flow_deliver", "sink/internal"),
-                          ("flow_deliver", "sink/external"),
+
                       ]])
-    msg = b".".join(encode(json.dumps(item).encode()) for item in (header, claims))
-    return (msg + b"." + encode(hmac.digest(key, msg, "sha256"))).decode()
+    return claims
 
 
 def check(binary, folder, port):
@@ -85,6 +79,16 @@ def check(binary, folder, port):
                AGENTBOUND_MODEL_CLEARANCE="confidential",
                AGENTBOUND_AUDIT_DATABASE_URL=os.environ["AGENTBOUND_TEST_APPROVAL_DATABASE_URL"],
                AGENTBOUND_ACCESS_POLICY="examples/access.json")
+    grant = claims_for_test()
+    access = json.loads(Path("examples/access.json").read_text())
+    access["grants"] = {"demo": grant}
+    policy = Path(folder)/"policy.json"
+    policy.write_text(json.dumps(access))
+    ring = Path(folder)/"ring"
+    ring.write_text(json.dumps({"active":"test","keys":{"test":secrets.token_hex(32)}}))
+    ring.chmod(0o600)
+    env.update(AGENTBOUND_KEY_RING=str(ring),AGENTBOUND_ACCESS_POLICY=str(policy))
+    token = subprocess.check_output([binary,"issue","demo"],env=env,text=True).strip()
     gateway = subprocess.Popen([binary], env=env)
     try:
         url = "http://" + address
@@ -99,7 +103,6 @@ def check(binary, folder, port):
                 time.sleep(.1)
         else:
             raise RuntimeError("gateway unavailable")
-        token = issue(key)
         client = AgentBoundClient(url, token, "s")
         def rpc(method, params):
             query = Request(url+"/mcp", json.dumps(dict(
@@ -122,7 +125,7 @@ def check(binary, folder, port):
         try:
             client.invoke("flow_deliver", args)
         except InvocationError as exc:
-            assert exc.status == 403 and exc.reason == "access_policy"
+            assert exc.status == 403 and exc.reason == "outside_delegated_scope"
         else:
             raise AssertionError("ungranted destination reached")
         try:

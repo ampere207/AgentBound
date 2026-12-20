@@ -152,6 +152,16 @@ func invokeTool(auth verifier, rules policy, approvals *approvalService, audit *
 				return
 			}
 		}
+		if rules.accessPath != "" {
+			ctx = context.WithValue(ctx, recheckKey{}, func() bool {
+				now, e := auth.authenticate(r, time.Now())
+				if e != nil || digestOf(now) != digestOf(claims) {
+					return false
+				}
+				fresh, e := rules.evaluate(ctx, now, sessions[0], p)
+				return e == nil && fresh.Decision == evaluated.Decision && fresh.PolicyRevision == evaluated.PolicyRevision
+			})
+		}
 		attempt := func() bool {
 			if !a.record(r.Context(), "attempt", 0, evaluated) {
 				respond(http.StatusServiceUnavailable, decision{Decision: "deny", Reason: "audit_unavailable"})
@@ -176,6 +186,10 @@ func invokeTool(auth verifier, rules policy, approvals *approvalService, audit *
 			return
 		}
 		if !attempt() {
+			return
+		}
+		if !recheck(ctx) {
+			respond(403, decision{Decision: "deny", Reason: "authority_changed"})
 			return
 		}
 		result, err := execute(ctx, claims, p)
@@ -271,6 +285,14 @@ func listenAddress(fallback string) string {
 }
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "issue" {
+		token, e := issueRegistered(os.Args[2])
+		if e != nil {
+			log.Fatal("cannot issue registered grant")
+		}
+		fmt.Println(token)
+		return
+	}
 	if len(os.Args) == 4 && os.Args[1] == "mcp-reapprove" {
 		proxy, e := loadProxy(os.Getenv("AGENTBOUND_MCP_REGISTRY"))
 		if e != nil {
@@ -391,7 +413,15 @@ func main() {
 	if remote != nil && rules.accessPath == "" {
 		log.Fatal("OAuth requires AGENTBOUND_ACCESS_POLICY")
 	}
-	auth := verifier{issuer: issuer, key: key, remote: remote}
+	auth := verifier{issuer: issuer, key: key, remote: remote, ring: os.Getenv("AGENTBOUND_KEY_RING"), registration: rules.accessPath}
+	if auth.ring != "" {
+		if _, e := loadRing(auth.ring); e != nil {
+			log.Fatal("invalid delegation key ring")
+		}
+	}
+	if auth.registration != "" && auth.ring == "" && remote == nil {
+		log.Fatal("managed JWT requires AGENTBOUND_KEY_RING")
+	}
 	flows := newFlowRuntime()
 	flows.accessPath = rules.accessPath
 	flows.connectors = rules.connectors

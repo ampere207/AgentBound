@@ -84,6 +84,8 @@ type permission struct {
 	Arguments map[string][]any `json:"arguments,omitempty"`
 }
 type accessPolicy struct {
+	Grants    map[string]delegation   `json:"grants,omitempty"`
+	Disabled  []string                `json:"disabled_agents,omitempty"`
 	Transfers map[string]transferRule `json:"transfers,omitempty"`
 	Bindings  []binding               `json:"bindings"`
 	Roles     map[string][]permission `json:"roles"`
@@ -131,7 +133,7 @@ func readAccess(path string) (*accessPolicy, error) {
 }
 
 func (a *accessPolicy) active(c delegation) bool {
-	return c.ID != "" && c.Tenant != "" && c.Task != "" && !slices.Contains(a.Revoked, c.ID) && !slices.Contains(a.Sessions, c.Session)
+	return !slices.Contains(a.Disabled, c.Agent) && c.ID != "" && c.Tenant != "" && c.Task != "" && !slices.Contains(a.Revoked, c.ID) && !slices.Contains(a.Sessions, c.Session)
 }
 func (a *accessPolicy) permits(c delegation, p proposal, discovery bool) bool {
 	if !a.active(c) {

@@ -9,7 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/mail"
+
 	"net/url"
 	"os"
 	"path/filepath"
@@ -22,6 +22,7 @@ import (
 // Each alias is one fixed operation. No part of a URL, recipient, query,
 // credential or version precondition comes from the proposal.
 type connector struct {
+	target
 	PublicDigest string `json:"reviewed_public_sha256,omitempty"`
 	Kind         string `json:"kind"`
 	URL          string `json:"url"`
@@ -59,11 +60,13 @@ func loadConnectors(path string) (connectors, error) {
 		if c.PublicDigest != "" && (c.Kind != "document" || !isHexSize(c.PublicDigest, 32)) {
 			return nil, errConnector
 		}
+		if !c.normalize(u) {
+			return nil, errConnector
+		}
 		switch c.Kind {
 		case "document", "mail_read", "github_read", "postgrest_view", "cloud_read":
 		case "graph_send":
-			a, e := mail.ParseAddress(c.Recipient)
-			if e != nil || a.Address != c.Recipient || !strings.HasSuffix(u.Path, "/sendMail") {
+			if !strings.HasSuffix(u.Path, "/sendMail") {
 				return nil, errConnector
 			}
 		case "github_merge":
@@ -150,10 +153,14 @@ func (c *connector) request(ctx context.Context, operation, text string) (string
 	switch c.Kind {
 	case "github_merge":
 		method = http.MethodPut
-		body, _ = json.Marshal(map[string]string{"sha": c.SHA})
+		body, _ = json.Marshal(map[string]string{"sha": c.SHA, "target_branch": c.Branch, "target_revision": c.Revision})
 	case "graph_send":
 		method = http.MethodPost
-		body, _ = json.Marshal(map[string]any{"message": map[string]any{"subject": "Reviewed AgentBound delivery", "body": map[string]string{"contentType": "Text", "content": text}, "toRecipients": []any{map[string]any{"emailAddress": map[string]string{"address": c.Recipient}}}}})
+		recipients := []any{}
+		for _, addr := range c.Recipients {
+			recipients = append(recipients, map[string]any{"emailAddress": map[string]string{"address": addr}})
+		}
+		body, _ = json.Marshal(map[string]any{"message": map[string]any{"subject": "Reviewed AgentBound delivery", "body": map[string]string{"contentType": "Text", "content": text}, "toRecipients": recipients}})
 	}
 	if c.write() && !isHexSize(operation, 16) {
 		return "", errConnector
@@ -163,6 +170,12 @@ func (c *connector) request(ctx context.Context, operation, text string) (string
 		return "", errConnector
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	if c.Contract == "conditional-v1" {
+		req.Header.Set("If-Match", `"`+c.Revision+`"`)
+	}
+	req.Header.Set("X-AgentBound-Tenant", c.Tenant)
+	req.Header.Set("X-AgentBound-Owner", c.Owner)
+	req.Header.Set("X-AgentBound-Purpose", c.Purpose)
 	if c.write() {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Idempotency-Key", operation)
@@ -200,7 +213,7 @@ func (c *connector) request(ctx context.Context, operation, text string) (string
 }
 
 func (c *connector) read(ctx context.Context, f *flowRuntime, d delegation, key string) (json.RawMessage, error) {
-	if c.write() {
+	if c.write() || !c.matches(d) {
 		return nil, errFlowInput
 	}
 	if e := c.reserve(); e != nil {

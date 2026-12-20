@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -43,15 +45,26 @@ func registerOps(m *http.ServeMux, a *auditStore, s *approvalService, p *mcpProx
 		}
 		seen[strings.ToLower(t)] = true
 	}
-	if s != nil && a != nil {
+	if s != nil && a != nil && s.reviewer != "" {
 		roles["reviewer"] = s.reviewer
 	}
-	if len(roles) > 0 {
+	if len(roles) > 0 || (s != nil && a != nil) {
 		m.HandleFunc("/v1/ops/", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Content-Type", "application/json")
 			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 			defer cancel()
+			if s != nil && s.reviewFile != "" && a != nil {
+				if _, ok := s.who(r); ok {
+					result, err := o.run(ctx, w, r, "reviewer")
+					if err != nil || result == nil {
+						w.WriteHeader(403)
+						return
+					}
+					json.NewEncoder(w).Encode(result)
+					return
+				}
+			}
 			for role, token := range roles {
 				if matchesBearer(r, token) {
 					result, err := o.run(ctx, w, r, role)
@@ -112,13 +125,19 @@ func (o *operations) run(ctx context.Context, w http.ResponseWriter, r *http.Req
 				return nil, e
 			}
 			defer rows.Close()
+			actor, valid := o.approvals.who(r)
+			if !valid {
+				return nil, errAccess
+			}
 			queue := []approvalRecord{}
 			for rows.Next() {
 				var a approvalRecord
 				if e = rows.Scan(&a.ID, &a.Digest, &a.Request, &a.State, &a.ExpiresAt); e != nil {
 					return nil, e
 				}
-				queue = append(queue, a)
+				if actor.permits(a.Request) {
+					queue = append(queue, a)
+				}
 			}
 			out["queue"] = queue
 			return out, rows.Err()
@@ -177,7 +196,7 @@ func (o *operations) run(ctx context.Context, w http.ResponseWriter, r *http.Req
 			return o.replay(ctx, event)
 		}
 	}
-	if !(role == "tools" && path == "reapprove" || role == "policy" && path == "publish") {
+	if !(role == "tools" && path == "reapprove" || role == "policy" && (path == "publish" || path == "rollback")) {
 		return nil, nil
 	}
 	o.lock.Lock()
@@ -188,6 +207,14 @@ func (o *operations) run(ctx context.Context, w http.ResponseWriter, r *http.Req
 	}
 	a.event.User = role + "_admin"
 	pin := r.Header.Get("If-Match")
+	if role == "policy" && path == "rollback" {
+		if len(b) > 128 {
+			return nil, errAccess
+		}
+		if e = o.audit.db.QueryRowContext(ctx, "SELECT document FROM agentbound_versions WHERE revision=$1", string(b)).Scan(&b); e != nil {
+			return nil, e
+		}
+	}
 	if role == "tools" {
 		id, name, ok := strings.Cut(string(b), "__")
 		if !ok || o.proxy == nil || o.proxy.Servers[id] == nil || !isHexSize(pin, 32) || o.proxy.Servers[id].Pins[name] != pin {
@@ -238,6 +265,19 @@ func (o *operations) publish(b []byte) (string, error) {
 	next, e := readAccess(f.Name())
 	if e != nil {
 		return "", e
+	}
+	if o.audit != nil {
+		old, e := os.ReadFile(path)
+		if e != nil {
+			return "", e
+		}
+		for _, raw := range [][]byte{old, b} {
+			hash := sha256.Sum256(raw)
+			rev := policyRevision + "-" + hex.EncodeToString(hash[:])
+			if _, e = o.audit.db.Exec("INSERT INTO agentbound_versions(revision,document) VALUES($1,$2) ON CONFLICT DO NOTHING", rev, raw); e != nil {
+				return "", e
+			}
+		}
 	}
 	return next.revision, os.Rename(f.Name(), path)
 }

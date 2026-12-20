@@ -129,8 +129,8 @@ func auditReview(store *auditStore, service *approvalService) http.HandlerFunc {
 		if isHexSize(id, 16) {
 			a.event.Approval = store.fingerprint("approval", []byte(id))
 		}
-		if matchesBearer(r, service.reviewer) {
-			a.event.User = "configured_reviewer"
+		if actor, ok := service.who(r); ok {
+			a.event.User = actor.Name
 			switch reason := r.Header.Get("X-Review-Reason"); reason {
 			case "verified", "risk", "withdrawn":
 				a.event.ReviewReason = reason

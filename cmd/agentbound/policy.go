@@ -13,7 +13,7 @@ import (
 //go:embed policy.rego
 var policyModule string
 
-const policyRevision = "agent-v11"
+const policyRevision = "agent-v12"
 
 type policy struct {
 	connectors connectors
@@ -45,6 +45,9 @@ func newPolicy(ctx context.Context) (policy, error) {
 func (p policy) evaluate(ctx context.Context, claims delegation, session string, request proposal) (decision, error) {
 	mode := ""
 	if c := p.connectors[request.Arguments.Resource]; c != nil {
+		if !c.matches(claims) {
+			return decision{Decision: "deny", Reason: "target_mismatch", PolicyRevision: policyRevision}, nil
+		}
 		mode = "read"
 		if c.write() {
 			mode = "write"
