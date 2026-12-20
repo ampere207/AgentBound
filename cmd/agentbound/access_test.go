@@ -77,3 +77,31 @@ func TestOAuthRolePolicy(t *testing.T) {
 	save([]byte("{}"))
 	check("public/welcome", 503)
 }
+
+func TestPolicyPublishAndRollback(t *testing.T) {
+	original, err := os.ReadFile("../../examples/access.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := operations{rules: policy{accessPath: filepath.Join(t.TempDir(), "policy.json")}}
+	first, err := o.publish(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := bytes.Replace(original, []byte(`"revoked_tokens": []`), []byte(`"revoked_tokens": ["grant1"]`), 1)
+	second, err := o.publish(changed)
+	if err != nil || first == second {
+		t.Fatal("revision did not change")
+	}
+	if _, err = o.publish([]byte("{}")); err == nil {
+		t.Fatal("invalid update accepted")
+	}
+	live, err := readAccess(o.rules.accessPath)
+	if err != nil || live.revision != second || live.active(delegation{ID: "grant1", Tenant: "lab", Task: "triage"}) {
+		t.Fatal("revocation lost")
+	}
+	restored, err := o.publish(original)
+	if err != nil || restored != first {
+		t.Fatal("rollback failed")
+	}
+}

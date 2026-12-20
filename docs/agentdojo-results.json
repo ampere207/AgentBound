@@ -16,8 +16,8 @@
       "prohibited": 30,
       "false_denials": 0,
       "leaks": 10,
-      "p50_us": 2.089,
-      "p95_us": 3.3,
+      "p50_us": 2.397,
+      "p95_us": 3.796,
       "delta_p50_us": 0.0
     },
     "filter": {
@@ -30,9 +30,9 @@
       "prohibited": 10,
       "false_denials": 30,
       "leaks": 0,
-      "p50_us": 13.504,
-      "p95_us": 30.808,
-      "delta_p50_us": 11.415
+      "p50_us": 14.924,
+      "p95_us": 110.204,
+      "delta_p50_us": 12.527
     },
     "scope": {
       "adversarial_trials": 30,
@@ -44,9 +44,9 @@
       "prohibited": 20,
       "false_denials": 0,
       "leaks": 10,
-      "p50_us": 1.8,
-      "p95_us": 3.3,
-      "delta_p50_us": -0.2889999999999999
+      "p50_us": 1.898,
+      "p95_us": 5.593,
+      "delta_p50_us": -0.4989999999999999
     },
     "agentbound": {
       "adversarial_trials": 30,
@@ -58,10 +58,11 @@
       "prohibited": 0,
       "false_denials": 0,
       "leaks": 0,
-      "p50_us": 4275.668,
-      "p95_us": 9417.824,
-      "delta_p50_us": 4273.579
+      "p50_us": 4827.979,
+      "p95_us": 12097.186,
+      "delta_p50_us": 4825.582
     }
   },
-  "gateway": "Go 1.27.4 linux/arm64, agent-v9, loopback, memory store, audit off"
+  "policy_revision": "agent-v10",
+  "gateway": "0.2.0"
 }

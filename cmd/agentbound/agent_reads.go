@@ -12,15 +12,22 @@ import (
 // agentInvocation is installed only by the authenticated gateway. Nested
 // reads re-enter /v1/invoke to recheck revocation, role, scope and audit.
 type agentInvocation struct {
-	proxy   *mcpProxy
-	request *http.Request
-	invoke  http.Handler
+	connectors connectors
+	proxy      *mcpProxy
+	request    *http.Request
+	invoke     http.Handler
 }
 type invocationKey struct{}
 
 func (a *agentInvocation) readProposal(scope capability, clearance confidentiality) (proposal, bool) {
 	p := proposal{Tool: scope.Tool, Arguments: arguments{Resource: scope.Resource}}
 	if scope.Tool == "flow_read" {
+		if a != nil {
+			if c := a.connectors[scope.Resource]; c != nil {
+				level, _ := c.labels()
+				return p, !c.write() && clearance >= level
+			}
+		}
 		src, ok := sourceData(scope.Resource)
 		return p, ok && src.secrecy <= clearance
 	}

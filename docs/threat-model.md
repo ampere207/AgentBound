@@ -24,3 +24,11 @@ Inference selections inherit the entire submitted context even when the chosen t
 Treat role bindings, policy files and the introspection endpoint as trusted administration. Tenant and task participate in artifact ownership, review binding and evidence. Managed mode requires explicit grants at both the issuer and role layer. Without an access policy, the local demonstration uses signed fixture scopes alone.
 
 The graph models possible combinations of an operator-supplied profile and reviewed policy. It cannot attest live token issuance or hidden context. MCP argument constraints may eliminate some projected paths. Cross-agent links are explicit deployment hypotheses, never inferred permission to share artifacts.
+
+## Operator and enterprise boundary
+
+The console is optional. A trusted static build and the management origin handle separate bearer credentials for policy publication, review, tool administration and evidence. A stolen reviewer credential permits decisions within that role. The demo has one reviewer principal. The ledger records code-based reasons. Perform individual attribution and strong login at the management perimeter.
+
+Enterprise aliases map to trusted, fixed HTTPS endpoints. A GET endpoint must be read-only and suitable for confidential classification. Remote content remains untrusted unless the operator pins an exact reviewed public document digest. Pinning is a release decision. Only approve bytes independently checked for public disclosure and integrity. Only provision dedicated downstream credentials on the gateway. Never mount those files into the agent or execute untrusted stdio plugins on the gateway host. A credential-bearing upstream is trusted to keep its own credentials private. The gateway rejects literal token echoes, but cannot contain arbitrary covert leakage from a compromised service.
+
+Network tests verify the Compose agent network cannot resolve and connect to the configured protected service names. Operators must separately isolate host access, alternate routes, outbound traffic, Docker control sockets and cloud metadata. Provider behavior, downstream identity and authorization, audit retention and external checkpoint custody remain deployment responsibilities.

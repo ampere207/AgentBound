@@ -1,0 +1,9 @@
+{
+  "enterprise/document": {"kind":"document","url":"https://docs.example.invalid/approved/handbook","credential_file":"/run/agentbound/docs","per_minute":30},
+  "enterprise/inbox": {"kind":"mail_read","url":"https://graph.microsoft.com/v1.0/users/support@example.invalid/messages","credential_file":"/run/agentbound/inbox","per_minute":10},
+  "enterprise/repository": {"kind":"github_read","url":"https://api.github.com/repos/example/project/contents/README.md","credential_file":"/run/agentbound/repository","per_minute":20},
+  "enterprise/records": {"kind":"postgrest_view","url":"https://db.example.invalid/approved_view","credential_file":"/run/agentbound/db","per_minute":10},
+  "enterprise/cloud": {"kind":"cloud_read","url":"https://storage.googleapis.com/storage/v1/b/example/o/report","credential_file":"/run/agentbound/cloud","per_minute":20},
+  "enterprise/notify": {"kind":"graph_send","url":"https://graph.microsoft.com/v1.0/users/support@example.invalid/sendMail","recipient":"review@example.invalid","credential_file":"/run/agentbound/send","per_minute":5},
+  "enterprise/merge": {"kind":"github_merge","url":"https://api.github.com/repos/example/project/pulls/42/merge","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","credential_file":"/run/agentbound/merge","per_minute":1}
+}

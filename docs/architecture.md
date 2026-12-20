@@ -15,6 +15,8 @@ The Python SDK submits an action proposal to the Go gateway. The gateway authent
 
 Use stable request identifiers to correlate decisions and outcomes. Revalidate policy and tool identity before approved execution. Treat ambiguous downstream delivery as an unknown outcome and reconcile it before retrying a side effect. Use downstream idempotency keys where supported.
 
-The proposed MVP uses PostgreSQL for the authoritative approval and audit state. Docker Compose separates the agent network from downstream tools. The gateway connects to both networks. Agent access to arbitrary networking, shell execution and downstream credentials must be constrained by deployment controls.
+The runtime uses PostgreSQL for the authoritative approval and audit state. Docker Compose separates the agent network from downstream tools. The gateway connects to both networks. Agent access to arbitrary networking, shell execution and downstream credentials must be constrained by deployment controls.
 
 Tool fingerprints detect advertised definition changes. A server can change its behavior while retaining the same definition. Constrain downstream permissions and destinations independently.
+
+The enterprise catalog extends flow_read and flow_deliver under agent-v10. Rego requires an exact signed scope and the configured operation direction. Managed access checks the principal and task against the current policy. Only registered reads can enter the inference loop. Writes pass through the same lineage checks and PostgreSQL consumption path as reviewed delivery. The gateway binds the operation kind, destination, recipient or reviewed head SHA and catalog fingerprint before dispatch. See [operations](operations.md) for exact response and credential requirements.

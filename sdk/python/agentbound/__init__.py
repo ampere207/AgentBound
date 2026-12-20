@@ -50,10 +50,12 @@ class AgentBoundClient:
         self._token = token
         self._session = session
         self._timeout = timeout
+        self.last_request_id: str | None = None
         self._opener = build_opener(ProxyHandler({}), _NoRedirects())
 
     def invoke(self, tool: str, arguments: dict, *, approval_id: str | None = None) -> dict:
-        """Return the MCP result or raise InvocationError for a gateway failure."""
+        """Return a receipt and expose its audit ID on this client instance."""
+        self.last_request_id = None
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {self._token}",
@@ -73,6 +75,7 @@ class AgentBoundClient:
         except HTTPError as error:
             response = error
         with response:
+            self.last_request_id = response.headers.get("X-AgentBound-Request-ID")
             payload = response.read(131073)
             if len(payload) > 131072:
                 raise InvocationError(response.status, "response_too_large")
@@ -110,3 +113,13 @@ class AgentBoundClient:
     def mcp_call(self, resource: str, params: dict) -> dict:
         """Return the gateway-owned artifact for a registered MCP tool result."""
         return self.invoke("mcp_call", {"resource": resource, "params": params})
+
+    def read_enterprise(self, alias: str) -> dict:
+        """Read a fixed registered source into a protected artifact."""
+        return self.invoke("flow_read", {"resource": "enterprise/" + alias})
+
+    def request_action(self, alias: str, artifact: str, *, approval_id: str | None = None) -> dict:
+        """Request review or resubmit the same enterprise operation after approval."""
+        return self.invoke("flow_deliver", {
+            "resource": "enterprise/" + alias, "inputs": [artifact],
+        }, approval_id=approval_id)

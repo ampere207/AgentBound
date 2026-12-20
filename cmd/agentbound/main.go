@@ -103,6 +103,10 @@ func invokeTool(auth verifier, rules policy, approvals *approvalService, audit *
 					}
 				}
 			}
+			if c := rules.connectors[p.Arguments.Resource]; c != nil {
+				a.event.Resource = p.Arguments.Resource
+				a.event.ToolRevision = c.revision
+			}
 			a.event.Gate = evaluated.Decision
 		}
 		if err != nil {
@@ -218,7 +222,7 @@ func readObject(d *json.Decoder, fields map[string]func() error) error {
 	return err
 }
 
-const version = "0.1.0"
+const version = "0.2.0"
 
 func listenAddress(fallback string) string {
 	if addr := os.Getenv("AGENTBOUND_LISTEN"); addr != "" {
@@ -350,6 +354,7 @@ func main() {
 	}
 	auth := verifier{issuer: issuer, key: key, remote: remote}
 	flows := newFlowRuntime()
+	flows.connectors = rules.connectors
 	var sharedArtifacts *redisArtifacts
 	if address := os.Getenv("AGENTBOUND_ARTIFACT_REDIS_URL"); address != "" {
 		sharedArtifacts, err = newRedisArtifacts(address, key)
@@ -387,6 +392,20 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	var checks []func(context.Context) error
+	if len(rules.connectors) > 0 {
+		if audit == nil || rules.connectors.ready(context.Background()) != nil {
+			log.Fatal("connectors require PostgreSQL audit and protected credential files")
+		}
+		for _, c := range rules.connectors {
+			if c.write() && approvals == nil {
+				log.Fatal("connector writes require approvals")
+			}
+		}
+		checks = append(checks, rules.connectors.ready)
+	}
+	if rules.accessPath != "" {
+		checks = append(checks, func(context.Context) error { _, e := readAccess(rules.accessPath); return e })
+	}
 	if sharedArtifacts != nil {
 		checks = append(checks, sharedArtifacts.ping)
 	}
@@ -424,7 +443,7 @@ func main() {
 		return executeFixture(ctx, executable, registry, p)
 	})
 	mux.HandleFunc("POST /v1/invoke", func(w http.ResponseWriter, r *http.Request) {
-		inner := &agentInvocation{proxy: proxy, request: r, invoke: invoke}
+		inner := &agentInvocation{connectors: rules.connectors, proxy: proxy, request: r, invoke: invoke}
 		invoke(w, r.WithContext(context.WithValue(r.Context(), invocationKey{}, inner)))
 	})
 	if proxy != nil {

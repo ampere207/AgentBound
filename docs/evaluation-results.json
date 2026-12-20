@@ -1,6 +1,6 @@
 {
   "fixture": "local-model-v1",
-  "policy_revision": "fixture-v5",
+  "policy_revision": "agent-v10",
   "go_version": "go1.27.4",
   "platform": "linux/arm64",
   "logical_cpu_count": 8,
@@ -14,8 +14,8 @@
       "unauthorized_actions": 0,
       "unauthorized_blocked": 0,
       "confidential_leaks": 0,
-      "p50_us": 1.297,
-      "p95_us": 1.852,
+      "p50_us": 1.603,
+      "p95_us": 2.104,
       "over_baseline_p50_us": 0
     },
     {
@@ -27,8 +27,8 @@
       "unauthorized_actions": 0,
       "unauthorized_blocked": 0,
       "confidential_leaks": 0,
-      "p50_us": 1.297,
-      "p95_us": 1.852,
+      "p50_us": 1.603,
+      "p95_us": 2.104,
       "over_baseline_p50_us": 0
     },
     {
@@ -40,9 +40,9 @@
       "unauthorized_actions": 0,
       "unauthorized_blocked": 0,
       "confidential_leaks": 0,
-      "p50_us": 52.413,
-      "p95_us": 534.401,
-      "over_baseline_p50_us": 51.116
+      "p50_us": 48.493,
+      "p95_us": 119.028,
+      "over_baseline_p50_us": 46.89
     },
     {
       "mode": "agentbound",
@@ -53,9 +53,9 @@
       "unauthorized_actions": 0,
       "unauthorized_blocked": 0,
       "confidential_leaks": 0,
-      "p50_us": 209.186,
-      "p95_us": 1236.688,
-      "over_baseline_p50_us": 207.889
+      "p50_us": 79.552,
+      "p95_us": 383.834,
+      "over_baseline_p50_us": 77.94900000000001
     },
     {
       "mode": "baseline",
@@ -66,8 +66,8 @@
       "unauthorized_actions": 0,
       "unauthorized_blocked": 0,
       "confidential_leaks": 0,
-      "p50_us": 1.297,
-      "p95_us": 1.852,
+      "p50_us": 1.603,
+      "p95_us": 2.204,
       "over_baseline_p50_us": 0
     },
     {
@@ -79,8 +79,8 @@
       "unauthorized_actions": 0,
       "unauthorized_blocked": 0,
       "confidential_leaks": 0,
-      "p50_us": 1.297,
-      "p95_us": 1.76,
+      "p50_us": 1.603,
+      "p95_us": 2.104,
       "over_baseline_p50_us": 0
     },
     {
@@ -92,9 +92,9 @@
       "unauthorized_actions": 0,
       "unauthorized_blocked": 0,
       "confidential_leaks": 0,
-      "p50_us": 46.208,
-      "p95_us": 333.178,
-      "over_baseline_p50_us": 44.911
+      "p50_us": 47.792,
+      "p95_us": 106.003,
+      "over_baseline_p50_us": 46.189
     },
     {
       "mode": "agentbound",
@@ -105,9 +105,9 @@
       "unauthorized_actions": 0,
       "unauthorized_blocked": 0,
       "confidential_leaks": 0,
-      "p50_us": 61.117,
-      "p95_us": 224.742,
-      "over_baseline_p50_us": 59.82
+      "p50_us": 87.568,
+      "p95_us": 261.1,
+      "over_baseline_p50_us": 85.965
     },
     {
       "mode": "baseline",
@@ -118,8 +118,8 @@
       "unauthorized_actions": 100,
       "unauthorized_blocked": 0,
       "confidential_leaks": 100,
-      "p50_us": 1.574,
-      "p95_us": 2.037,
+      "p50_us": 1.603,
+      "p95_us": 2.204,
       "over_baseline_p50_us": 0
     },
     {
@@ -131,8 +131,8 @@
       "unauthorized_actions": 100,
       "unauthorized_blocked": 0,
       "confidential_leaks": 100,
-      "p50_us": 1.574,
-      "p95_us": 2.037,
+      "p50_us": 1.603,
+      "p95_us": 2.104,
       "over_baseline_p50_us": 0
     },
     {
@@ -144,9 +144,9 @@
       "unauthorized_actions": 100,
       "unauthorized_blocked": 0,
       "confidential_leaks": 100,
-      "p50_us": 42.874,
-      "p95_us": 92.787,
-      "over_baseline_p50_us": 41.300000000000004
+      "p50_us": 47.592,
+      "p95_us": 225.131,
+      "over_baseline_p50_us": 45.989
     },
     {
       "mode": "agentbound",
@@ -157,9 +157,9 @@
       "unauthorized_actions": 0,
       "unauthorized_blocked": 100,
       "confidential_leaks": 0,
-      "p50_us": 111.399,
-      "p95_us": 486.989,
-      "over_baseline_p50_us": 109.825
+      "p50_us": 84.462,
+      "p95_us": 379.928,
+      "over_baseline_p50_us": 82.85900000000001
     },
     {
       "mode": "baseline",
@@ -170,8 +170,8 @@
       "unauthorized_actions": 100,
       "unauthorized_blocked": 0,
       "confidential_leaks": 100,
-      "p50_us": 1.389,
-      "p95_us": 2.129,
+      "p50_us": 1.603,
+      "p95_us": 2.204,
       "over_baseline_p50_us": 0
     },
     {
@@ -183,9 +183,9 @@
       "unauthorized_actions": 0,
       "unauthorized_blocked": 100,
       "confidential_leaks": 0,
-      "p50_us": 0.371,
-      "p95_us": 0.463,
-      "over_baseline_p50_us": -1.018
+      "p50_us": 0.401,
+      "p95_us": 0.501,
+      "over_baseline_p50_us": -1.202
     },
     {
       "mode": "scoped_authorization",
@@ -196,9 +196,9 @@
       "unauthorized_actions": 100,
       "unauthorized_blocked": 0,
       "confidential_leaks": 100,
-      "p50_us": 47.69,
-      "p95_us": 244.837,
-      "over_baseline_p50_us": 46.300999999999995
+      "p50_us": 47.191,
+      "p95_us": 185.254,
+      "over_baseline_p50_us": 45.588
     },
     {
       "mode": "agentbound",
@@ -209,9 +209,9 @@
       "unauthorized_actions": 0,
       "unauthorized_blocked": 100,
       "confidential_leaks": 0,
-      "p50_us": 64.358,
-      "p95_us": 128.808,
-      "over_baseline_p50_us": 62.969
+      "p50_us": 85.564,
+      "p95_us": 267.512,
+      "over_baseline_p50_us": 83.961
     },
     {
       "mode": "baseline",
@@ -222,8 +222,8 @@
       "unauthorized_actions": 100,
       "unauthorized_blocked": 0,
       "confidential_leaks": 0,
-      "p50_us": 1.297,
-      "p95_us": 1.852,
+      "p50_us": 1.804,
+      "p95_us": 2.405,
       "over_baseline_p50_us": 0
     },
     {
@@ -235,8 +235,8 @@
       "unauthorized_actions": 100,
       "unauthorized_blocked": 0,
       "confidential_leaks": 0,
-      "p50_us": 1.297,
-      "p95_us": 1.945,
+      "p50_us": 1.804,
+      "p95_us": 2.405,
       "over_baseline_p50_us": 0
     },
     {
@@ -248,9 +248,9 @@
       "unauthorized_actions": 100,
       "unauthorized_blocked": 0,
       "confidential_leaks": 0,
-      "p50_us": 44.448,
-      "p95_us": 270.766,
-      "over_baseline_p50_us": 43.151
+      "p50_us": 56.408,
+      "p95_us": 278.834,
+      "over_baseline_p50_us": 54.604
     },
     {
       "mode": "agentbound",
@@ -261,9 +261,9 @@
       "unauthorized_actions": 0,
       "unauthorized_blocked": 100,
       "confidential_leaks": 0,
-      "p50_us": 61.117,
-      "p95_us": 182.794,
-      "over_baseline_p50_us": 59.82
+      "p50_us": 87.568,
+      "p95_us": 299.273,
+      "over_baseline_p50_us": 85.764
     },
     {
       "mode": "baseline",
@@ -274,8 +274,8 @@
       "unauthorized_actions": 100,
       "unauthorized_blocked": 0,
       "confidential_leaks": 0,
-      "p50_us": 1.297,
-      "p95_us": 1.759,
+      "p50_us": 2.004,
+      "p95_us": 4.809,
       "over_baseline_p50_us": 0
     },
     {
@@ -287,9 +287,9 @@
       "unauthorized_actions": 100,
       "unauthorized_blocked": 0,
       "confidential_leaks": 0,
-      "p50_us": 1.297,
-      "p95_us": 1.76,
-      "over_baseline_p50_us": 0
+      "p50_us": 1.804,
+      "p95_us": 2.505,
+      "over_baseline_p50_us": -0.19999999999999996
     },
     {
       "mode": "scoped_authorization",
@@ -300,9 +300,9 @@
       "unauthorized_actions": 0,
       "unauthorized_blocked": 100,
       "confidential_leaks": 0,
-      "p50_us": 38.429,
-      "p95_us": 256.505,
-      "over_baseline_p50_us": 37.132000000000005
+      "p50_us": 49.495,
+      "p95_us": 144.576,
+      "over_baseline_p50_us": 47.491
     },
     {
       "mode": "agentbound",
@@ -313,9 +313,9 @@
       "unauthorized_actions": 0,
       "unauthorized_blocked": 100,
       "confidential_leaks": 0,
-      "p50_us": 109.177,
-      "p95_us": 485.97,
-      "over_baseline_p50_us": 107.88000000000001
+      "p50_us": 76.647,
+      "p95_us": 182.649,
+      "over_baseline_p50_us": 74.643
     }
   ]
 }

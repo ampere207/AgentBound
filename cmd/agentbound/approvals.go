@@ -20,8 +20,15 @@ import (
 const approvalLifetime = 2 * time.Minute
 
 type approvalBinding struct {
-	Tenant string `json:"tenant,omitempty"`
-	Task   string `json:"task,omitempty"`
+	PublicContentSHA256 string   `json:"public_content_sha256,omitempty"`
+	Kind                string   `json:"kind,omitempty"`
+	Recipient           string   `json:"recipient,omitempty"`
+	SHA                 string   `json:"head_sha,omitempty"`
+	Sources             []string `json:"sources"`
+	Confidentiality     string   `json:"confidentiality"`
+	Integrity           string   `json:"integrity"`
+	Tenant              string   `json:"tenant,omitempty"`
+	Task                string   `json:"task,omitempty"`
 
 	Context        []string `json:"context,omitempty"`
 	Issuer         string   `json:"issuer"`
@@ -163,7 +170,8 @@ func (s *approvalService) invoke(ctx context.Context, claims delegation, p propo
 	if s == nil {
 		return deny(http.StatusServiceUnavailable, "approvals_unavailable")
 	}
-	if p.Tool != "flow_deliver" || p.Arguments.Resource != "sink/reviewed" {
+	c := s.flows.connectors[p.Arguments.Resource]
+	if p.Tool != "flow_deliver" || (c == nil && (p.Arguments.Resource != "sink/reviewed" || s.broker == nil)) || c != nil && !c.write() {
 		return deny(http.StatusForbidden, "approval_not_applicable")
 	}
 	if len(ids) > 1 || (len(ids) == 1 && !isHexSize(ids[0], 16)) {
@@ -179,8 +187,15 @@ func (s *approvalService) invoke(ctx context.Context, claims delegation, p propo
 	}
 	binding := approvalBinding{Tenant: claims.Tenant, Task: claims.Task, Context: claims.Context,
 		Issuer: claims.Issuer, Agent: claims.Agent, User: claims.User, Session: claims.Session,
-		Proposal: p, Destination: s.broker.destination, ToolRevision: reviewedSinkRevision,
+		Proposal: p, Sources: data.provenance, Confidentiality: [...]string{"public", "internal", "confidential", "restricted"}[data.secrecy], Integrity: "trusted",
 		PolicyRevision: d.PolicyRevision,
+	}
+	if c != nil {
+		content := sha256.Sum256([]byte(data.text))
+		binding.PublicContentSHA256 = hex.EncodeToString(content[:])
+		binding.Destination, binding.ToolRevision, binding.Kind, binding.Recipient, binding.SHA = c.URL, c.revision, c.Kind, c.Recipient, c.SHA
+	} else {
+		binding.Destination, binding.ToolRevision = s.broker.destination, reviewedSinkRevision
 	}
 	request, err := json.Marshal(binding)
 	if err != nil {
@@ -197,6 +212,14 @@ func (s *approvalService) invoke(ctx context.Context, claims delegation, p propo
 		d.ApprovalID = id
 		return http.StatusAccepted, d
 	}
+	if time.Now().Unix() >= claims.ExpiresAt {
+		return deny(403, "expired_grant")
+	}
+	if c != nil {
+		if c.reserve() != nil {
+			return deny(429, "connector_rate_limit")
+		}
+	}
 	ok, err := s.store.transition(ctx, ids[0], digest, "approved", "consumed")
 	if err != nil {
 		return deny(http.StatusServiceUnavailable, "approvals_unavailable")
@@ -205,7 +228,14 @@ func (s *approvalService) invoke(ctx context.Context, claims delegation, p propo
 		return deny(http.StatusForbidden, "approval_invalid")
 	}
 
-	result, err := s.broker.deliver(ctx, data.text)
+	var result json.RawMessage
+	if c != nil {
+		_, err = c.request(ctx, ids[0], data.text)
+		result, _ = json.Marshal(map[string]string{"accepted_by": p.Arguments.Resource, "operation_id": ids[0]})
+	} else {
+		result, err = s.broker.deliver(ctx, data.text)
+	}
+
 	if err != nil {
 		return deny(http.StatusBadGateway, "execution_failed")
 	}
@@ -252,9 +282,13 @@ func configureApprovals(flows *flowRuntime) (*approvalService, error) {
 		strings.EqualFold(reviewer, signingKey) || strings.EqualFold(token, signingKey) {
 		return nil, errors.New("set the approval database URL and distinct reviewer, signing and sink credentials")
 	}
-	broker, err := newCredentialBroker(destination, token)
-	if err != nil {
-		return nil, err
+	var broker *credentialBroker
+	var err error
+	if destination != "" || token != "" || len(flows.connectors) == 0 {
+		broker, err = newCredentialBroker(destination, token)
+		if err != nil {
+			return nil, err
+		}
 	}
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

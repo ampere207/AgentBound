@@ -17,6 +17,10 @@ The proposed MVP budget is six to eight weeks at roughly two hours per day. The 
 
 Phase 9 projects policy-filtered capabilities into Neo4j and reports fixture information-flow risks with path evidence. Phase 10 adds a local Next.js dashboard with React Flow for exported graph, audit and approval evidence. Phase 11 adds stateless Streamable HTTP MCP and a Python adapter for OpenAI Responses function calls. Phase 12 adds encrypted Redis-backed artifact state for gateway restart recovery, while PostgreSQL remains authoritative for single-use approval consumption.
 
+## Security runtime expansion
+
+Phases 13–17 add the gateway-owned inference loop, registered MCP proxy, context lineage, managed delegation and multi-agent capability analysis. Phase 18 adds controlled AgentDojo comparisons. Phase 19 adds live operations, reviewer decisions, registry and policy administration, policy replay and telemetry. Phase 20 adds enterprise connectors, deployment isolation, credential rotation, recovery verification and release packaging. See [the product specification](specs.md) for design goals and [the README](README.md) for measured behavior and deployment limits.
+
 ## Release checklist
 
 - Publish a quickstart, policy examples, threat model, evaluation report and known limits.

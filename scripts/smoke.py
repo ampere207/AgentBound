@@ -143,5 +143,7 @@ if __name__ == "__main__":
     print("Phase 4 information flow smoke check passed")
     reviewer = os.environ.get("AGENTBOUND_REVIEWER_TOKEN")
     if reviewer:
+        if not client.last_request_id:
+            raise RuntimeError("Missing gateway audit correlation ID")
         args, approval_id = review_approval(url, client, customer["artifact"], reviewer)
         verify_approved_delivery(client, args, approval_id)

@@ -6,6 +6,12 @@ decision := {"effect": "deny", "reason": "session_mismatch"} if {
 	input.session != input.delegation.sid
 } else := {"effect": "deny", "reason": "outside_delegated_scope"} if {
 	not in_scope
+} else := {"effect": "allow", "reason": "enterprise_read"} if {
+ input.connector == "read"
+ input.proposal.tool == "flow_read"
+} else := {"effect": "require_approval", "reason": "enterprise_review"} if {
+ input.connector == "write"
+ input.proposal.tool == "flow_deliver"
 } else := {"effect": "allow", "reason": "fixture_policy"} if {
 	input.proposal.tool == "fixture_read"
 	input.proposal.arguments.resource == "public/welcome"

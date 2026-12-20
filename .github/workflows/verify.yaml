@@ -54,12 +54,21 @@ jobs:
           AGENTBOUND_SDK_PATH: ${{ runner.temp }}/installed-sdk
           AGENTBOUND_VERIFY_MCP_HTTP: "1"
           AGENTBOUND_VERIFY_REDIS: "1"
+          AGENTBOUND_VERIFY_BINARY: ${{ runner.temp }}/release/agentbound-linux-arm64
+      - name: Verify scripted AgentDojo routing
+        run: |
+          python3 -m venv "$RUNNER_TEMP/agentdojo"
+          "$RUNNER_TEMP/agentdojo/bin/pip" install -r evaluation/requirements.txt
+          "$RUNNER_TEMP/agentdojo/bin/python" -m pytest -q evaluation
+        env:
+          PYTHONPATH: ${{ runner.temp }}/installed-sdk
+          AGENTBOUND_TEST_BINARY: ${{ runner.temp }}/release/agentbound-linux-arm64
       - name: Archive packages
-        run: tar -C "$RUNNER_TEMP/release" -czf "$RUNNER_TEMP/agentbound-mvp.tar.gz" .
+        run: tar -C "$RUNNER_TEMP/release" -czf "$RUNNER_TEMP/agentbound-release.tar.gz" .
       - uses: actions/upload-artifact@v7
         with:
-          name: agentbound-mvp
-          path: ${{ runner.temp }}/agentbound-mvp.tar.gz
+          name: agentbound-release
+          path: ${{ runner.temp }}/agentbound-release.tar.gz
           if-no-files-found: error
 
   dashboard:

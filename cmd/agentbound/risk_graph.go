@@ -104,6 +104,11 @@ func projectCapabilities(ctx context.Context, rules policy, profile graphProfile
 		case "flow_ingest":
 			node.Kind, node.Confidentiality, node.Integrity = "source", confidential, untrusted
 		case "flow_read":
+			if c := rules.connectors[scope.Resource]; c != nil {
+				node.Kind, node.Pin = "source", c.revision
+				node.Confidentiality, node.Integrity = c.labels()
+				break
+			}
 			data, ok := sourceData(scope.Resource)
 			if !ok {
 				return nil, nil, errors.New("policy source lacks classification")
@@ -115,6 +120,10 @@ func projectCapabilities(ctx context.Context, rules policy, profile graphProfile
 			}
 			node.Kind = "model"
 		case "flow_deliver":
+			if c := rules.connectors[scope.Resource]; c != nil {
+				node.Kind, node.Confidentiality, node.Integrity, node.Pin = "sink", public, trusted, c.revision
+				break
+			}
 			clearance, minimum, ok := sinkLimits(scope.Resource)
 			if !ok {
 				return nil, nil, errors.New("policy sink lacks flow limits")

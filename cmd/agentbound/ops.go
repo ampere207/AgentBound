@@ -79,8 +79,8 @@ func registerOps(m *http.ServeMux, a *auditStore, s *approvalService, p *mcpProx
 			return err
 		}
 		files := http.FileServerFS(root.FS())
-		m.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/" && !strings.HasPrefix(r.URL.Path, "/_next/static/") {
+		m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			if (r.Method != "GET" && r.Method != "HEAD") || r.URL.Path != "/" && !strings.HasPrefix(r.URL.Path, "/_next/static/") {
 				http.NotFound(w, r)
 				return
 			}

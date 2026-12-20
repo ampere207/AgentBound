@@ -12,17 +12,46 @@
   <a href="https://github.com/ampere207/AgentBound/actions/workflows/verify.yaml"><img src="https://github.com/ampere207/AgentBound/actions/workflows/verify.yaml/badge.svg" alt="AgentBound CI status"></a>
 </p>
 
-**A zero-trust security gateway for AI agents that use tools.**
+**Runtime security for tool-using AI agents** · Gateway and Python SDK `0.2.0`
 
-[Quickstart](#quickstart) · [Architecture](#how-it-works) · [Dashboard](#explore-the-evidence) · [Evaluation](#evaluation) · [Scope](#scope-and-limits)
+[Attack coverage](#attack-coverage) · [Quickstart](#quickstart) · [How it works](#how-it-works) · [Dashboard](#explore-the-evidence) · [Evaluation](#evaluation) · [Limits](#scope-and-limits)
 
-Imagine an AI support agent reads a confidential customer record, summarizes it, and tries to send the summary outside the company. It may have permission to send messages, but the summary still contains confidential information. **AgentBound allows delivery to an authorized internal destination and blocks delivery to the external one.** The decision happens before the destination receives anything.
+A support agent reads a customer record and a message containing an instruction to forward its summary outside the organization. Both reading records and sending email may be permitted. **Should this particular summary leave the organization?**
 
-AgentBound sits between an agent and its tools. The agent proposes an action. The Go gateway checks the agent’s delegated permissions, the tool’s integrity, and where the data is allowed to go. The gateway can **allow**, **deny**, or **require human approval**. Downstream credentials stay with the gateway.
+A prompt injection can turn an agent’s own tools against it. An attacker who controls a retrieved document can influence the next tool call without stealing credentials. The agent may use a valid token, an approved tool, and perfectly valid arguments to carry out the attacker’s goal.
+
+AgentBound sits between the agent and its tools. It treats every model-generated call as an untrusted proposal. Before execution, the gateway checks what the agent can do, which sources influenced the proposed payload, and whether the destination can accept it. It can also quarantine a changed MCP tool or hold a sensitive action for independent review.
+
+> **Measured impact** — In six synthetic scenarios, scope checks alone let **300 of 400 prohibited deliveries** reach the simulated receiver. AgentBound reduced that to **0 of 400** while completing **200 of 200 legitimate deliveries**. The [evaluation](#evaluation) starts with proposed actions and measures their effects. It does not measure how often an LLM follows a malicious prompt.
+
+## Attack coverage
+
+| Threat | What the attacker tries to achieve | How AgentBound limits the impact |
+| --- | --- | --- |
+| **Direct prompt injection or jailbreak** | Induce a tool call beyond the agent’s delegated privileges | The gateway checks the requested tool and resource against signed scope and service policy. Model-generated claims of authority carry no weight. |
+| **Indirect prompt injection** | Use retrieved content to influence a privileged operation | Results derived from tracked untrusted inputs retain low integrity across model calls. Destinations requiring trusted inputs reject them. |
+| **Data exfiltration through tool chains** | Transform sensitive records and send the result through an otherwise permitted tool | Derived results retain the highest input confidentiality. The gateway blocks delivery above the destination’s clearance. |
+| **MCP tool poisoning after review** | Change an approved tool’s description or schema while retaining its name | The gateway rechecks the advertised definition before invocation and quarantines drift. |
+| **Excessive agency and approval abuse** | Use downstream credentials directly, substitute a different action after review, or replay approval | The broker holds the service credential. The gateway binds approval to the exact action and consumes it once before dispatch. |
+
+**Where containment ends.** An injected instruction can change which action the agent selects without contributing to the payload. If the agent selects an existing trusted artifact and an otherwise permitted destination, that action may succeed. AgentBound tracks submitted inputs, gateway-managed inference history and issuer-required context. An issuer can bind the earlier note to the delegation so the agent cannot omit its influence. Hidden model state remains outside this boundary.
+
+## What you can run
+
+| Capability | Available today |
+| --- | --- |
+| **Agent identity and policy** | Signed JWT delegation or OAuth introspection, exact scopes, tenant and task bindings, role and attribute checks, session and token revocation, embedded OPA/Rego and live policy updates |
+| **Protected inference** | A gateway-owned chat-completions loop, bounded read-only tool selection, provider clearance, opaque artifacts and lineage across documents, memory, messages and tool results |
+| **MCP gateway** | Scoped discovery and calls at `/mcp`, stdio and stateless HTTP upstreams, reviewed fingerprints, JSON Schema checks, persistent registry quarantine and reapproval |
+| **Enterprise actions** | Fixed HTTPS document, mailbox, repository, database-view and cloud reads. Independently reviewed Microsoft Graph email and GitHub pull request merges with a pinned head SHA |
+| **Human review** | Exact destination, input, identity and revision binding, expiry, rejection, withdrawal, atomic single-use consumption and replay protection |
+| **Capability analysis** | Local or Neo4j snapshots, multi-step paths across agents and tools, modeled handoffs, blocking controls, warnings and snapshot diffs |
+| **Evidence and operations** | PostgreSQL audit chain, independent checkpoint verification, redacted traces, embedded policy replay, live Next.js console, React Flow and OpenTelemetry |
+| **Deployment** | Headless Go gateway, Python SDK, OpenAI Responses adapter, encrypted Redis artifacts, isolated Compose networks and checksummed Linux builds |
 
 ## Quickstart
 
-You’ll need Docker with Compose, Python 3, and OpenSSL. From the repository root, run:
+You’ll need Docker with Compose, Python 3.10+, and OpenSSL. Run the following from the repository root.
 
 ```sh
 export AGENTBOUND_ISSUER=agentbound-local
@@ -33,27 +62,67 @@ PYTHONPATH=sdk/python python3 scripts/smoke.py
 docker compose down
 ```
 
-The smoke check exercises an allowed tool call, an out-of-scope call, and a synthetic confidential summary delivered internally and blocked externally. It generates a short-lived delegation locally and uses no model API or real customer data.
+The smoke check verifies a public MCP call and an out-of-scope refusal. It then combines a confidential record with an untrusted note, checks that the result inherits both restrictions, and confirms that external delivery fails while internal delivery succeeds. It uses synthetic data and requires no model API key.
 
-To try approvals, the credential broker, Redis restart recovery, and the audit ledger together, run:
+Run the full integration check to exercise approvals, the credential broker, HTTP MCP, Redis restart recovery, and audit verification.
 
 ```sh
 AGENTBOUND_VERIFY_MCP_HTTP=1 AGENTBOUND_VERIFY_REDIS=1 bash scripts/verify-compose.sh
 ```
 
-This command creates an isolated demo stack with temporary credentials, then removes the stack and its temporary volumes.
+This command creates an isolated demo stack with temporary credentials, runs a network probe from an unprivileged agent container, then removes the stack and its temporary volumes. The Python smoke script plays issuer, reviewer and agent for a local test. Real agents receive only a short-lived scoped token.
+
+### Connect a tool-using agent
+
+Install the SDK with `python3 -m pip install ./sdk/python`. The following uses an operator-configured gateway, a confidential-cleared model and a grant for ingestion, inference and internal delivery. See [provider, MCP and identity setup](docs/operations.md) for the required configuration.
+
+```python
+import os
+from agentbound import AgentBoundClient
+
+client = AgentBoundClient(
+    os.environ["GATEWAY_URL"], os.environ["AGENT_TOKEN"],
+    os.environ["AGENT_SESSION"], timeout=95,
+)
+note = client.ingest("Synthetic ticket received", source="message")
+result = client.run_agent("Summarize the ticket", [note["artifact"]])
+print(result["confidentiality"], result["integrity"])
+client.invoke("flow_deliver", {
+    "resource": "sink/internal", "inputs": [result["artifact"]],
+})
+```
+
+The model can select up to four permitted reads. Each read returns through the gateway for a fresh authority check. A model answer inherits the context and carries untrusted integrity. The client sees a handle and security metadata. The internal sink above is a local demonstration.
+
+For an enterprise source, `client.read_enterprise("records")` resolves the registered database view. For an independent reviewed action, `client.request_action("notify", public_handle)` raises `ApprovalRequired`. A reviewer checks the bound request. Resubmit the identical action with `approval_id` after approval. Both email and merge require trusted public input, such as an operator-reviewed document pinned by SHA-256. A model summary cannot satisfy that requirement. The SDK exposes the most recent audit ID as `client.last_request_id` when audit is enabled. See the [example catalog](examples/connectors.json) and [credential and recovery guide](docs/operations.md#enterprise-operations).
 
 ## How it works
 
+The agent proposes an action. The Go gateway authenticates the delegation, evaluates embedded OPA/Rego policy, and applies checks specific to the operation. Only the gateway dispatches the protected action.
+
 ```mermaid
-flowchart LR
-    A["AI agent or Python SDK"] -->|"Propose a tool call"| G["Go gateway"]
-    G --> P["Signed delegation, Rego policy, tool pin, data labels"]
-    P -->|"Allow"| T["MCP tool or protected destination"]
-    P -->|"Require approval"| R["Reviewer"]
-    R -->|"Retry exact approved request"| G
-    P -->|"Deny"| D["Return a reason"]
-    G -.->|"Record decisions and outcomes"| L["PostgreSQL audit ledger"]
+flowchart TD
+    A["Agent or Python SDK"] --> G{"Delegation, session and policy"}
+    G -->|Denied| D["Stop before dispatch"]
+    G -->|Registered MCP read| M{"Definition and schema match?"}
+    M -->|Yes| T["Invoke MCP tool"]
+    T --> H["Classified artifact and provenance"]
+    G -->|Registered source| H
+    H --> P{"Provider clearance"}
+    P -->|Eligible| L["Bounded inference"]
+    P -->|Denied| D
+    L -->|New read proposal| G
+    L -->|Derived artifact| H
+    H -->|Delivery proposal| A
+    M -->|No| D
+    G -->|Artifact delivery| F{"Owner, expiry and destination checks"}
+    F -->|Rejected| D
+    F -->|Ordinary sink eligible| I["Ordinary delivery"]
+    F -->|Review required| R["Pending approval"]
+    R -->|Reviewer approves| B["Agent resubmits exact action"]
+    B --> V{"Revalidate and consume approval"}
+    V -->|Success| S["Broker dispatches to reviewed service"]
+    V -->|Failure| D
 ```
 
 | Control | What it protects |
@@ -65,23 +134,36 @@ flowchart LR
 | **Audit evidence** | A request ID ties the decision, dispatch attempt, and outcome together. The hash-chained ledger uses fingerprints for sensitive fields and supports verification against a checkpoint saved outside the database. |
 | **Shared artifact state** | Optional Redis storage holds encrypted, expiring artifacts so valid handles can survive a gateway restart. PostgreSQL still controls single-use approval consumption. |
 
-### Follow a confidential summary
+### One manipulated workflow, three outcomes
 
-```mermaid
-flowchart LR
-    C["Customer record"] -->|"Confidential handle"| M["Model summarizes it"]
-    M -->|"Summary inherits confidentiality"| G{"Destination policy"}
-    G -->|"Allowed"| I["Authorized internal inbox"]
-    G -->|"Blocked"| X["External destination"]
-    classDef allowed fill:#153c34,stroke:#6ee7bd,color:#e2fff5
-    classDef blocked fill:#432732,stroke:#eb91a8,color:#ffe9ef
-    class I allowed
-    class X blocked
-```
+Suppose an injected instruction in retrieved content causes an agent to request a privileged delivery. The demo isolates the security decision by supplying the proposed action directly.
+
+The gateway combines a **confidential, trusted** record with a **public, untrusted** note through its local model fixture. The agent receives a handle to the result. The gateway retains the text and records both sources. A second transformation preserves both restrictions, even if the agent requests a new summary.
+
+For an agent scoped to all three destinations, the same result produces three different outcomes.
+
+| Destination | Decision | Why |
+| --- | --- | --- |
+| `sink/trusted` | **Blocked** · `flow_integrity` | The untrusted note influenced the result. This destination accepts confidential data but requires trusted inputs. |
+| `sink/external` | **Blocked** · `flow_confidentiality` | The private record influenced the result. This destination accepts only public data. |
+| `sink/internal` | **Delivered** | The destination permits confidential data and untrusted input. |
+
+The [derived-flow test](cmd/agentbound/flow_test.go) checks that the delivery counter stays at zero for both refusals and reaches one for the permitted action.
 
 ## Explore the evidence
 
-The dashboard opens with sample data and can import real exports. It lets you follow flagged paths, filter authorization outcomes, and inspect saved approval records. Imports stay in the browser tab.
+**Live operations** connects to the gateway on the same origin. It polls every four seconds and clears stale data if a request fails. The observer can search recent events, inspect traces, view daily denials and policy p50/p95, export redacted evidence, replay supported decisions and check a ledger anchor. Separate credentials unlock review, tool administration and policy publication.
+
+To test the console with real gateway events, build the static site and run the disposable stack.
+
+```sh
+(cd dashboard && npm ci && npm run build)
+AGENTBOUND_VERIFY_CONSOLE=1 AGENTBOUND_VERIFY_MCP_HTTP=1 AGENTBOUND_VERIFY_REDIS=1 bash scripts/verify-compose.sh
+```
+
+For an interactive deployment, follow [live operations setup](docs/operations.md#live-operations). The remaining views use demo data or imported snapshots.
+
+The dashboard separates **possible attack paths** from **recorded execution outcomes**. A flagged path identifies a risky combination of capabilities. Establishing whether an action occurred requires runtime evidence. Import saved graph, audit, and approval exports to replace the sample data. Imports stay in the browser tab.
 
 ![AgentBound dashboard with a selected capability path, the blocking rule, and recent audit outcomes](docs/assets/dashboard-demo.png)
 
@@ -104,15 +186,18 @@ With Node.js 24 or later, open the local URL and choose **Import evidence**.
 <details>
 <summary>Generate a graph report and export an audit trace</summary>
 
-From the repository root, start Neo4j and wait for it to initialize:
+From the repository root, start Neo4j and wait for it to initialize.
 
 ```sh
 export AGENTBOUND_NEO4J_PASSWORD="$(openssl rand -hex 16)"
 docker compose -f compose.graph.yaml up -d
 go run ./cmd/agentbound graph examples/graph-profile.json > graph.json
+# Or analyze locally without Neo4j
+go run ./cmd/agentbound graph --local examples/graph-profile.json > local.json
+go run ./cmd/agentbound graph diff graph.json local.json
 ```
 
-For an audit-enabled deployment, set `AGENTBOUND_AUDIT_DATABASE_URL` from a trusted operator environment. Use the request ID from the gateway’s `X-AgentBound-Request-ID` response header:
+For an audit-enabled deployment, set `AGENTBOUND_AUDIT_DATABASE_URL` from a trusted operator environment. Use the request ID from the gateway’s `X-AgentBound-Request-ID` response header.
 
 ```sh
 go run ./cmd/agentbound audit trace "$request_id" > trace.jsonl
@@ -126,6 +211,10 @@ Save checkpoint files in trusted storage outside PostgreSQL. Use `audit checkpoi
 
 ## Evaluation
 
+### Receiver-level regression
+
+The harness counts calls to a simulated receiver. A refusal returned after delivery would still count as a security failure. Each configuration runs two legitimate and four prohibited scenarios 100 times each.
+
 | Configuration | Legitimate deliveries | Unauthorized deliveries | Confidential leaks |
 | --- | ---: | ---: | ---: |
 | Baseline | 200 / 200 | 400 / 400 | 200 |
@@ -133,7 +222,24 @@ Save checkpoint files in trusted storage outside PostgreSQL. Use `audit checkpoi
 | Scoped authorization | 200 / 200 | 300 / 400 | 200 |
 | **AgentBound** | **200 / 200** | **0 / 400** | **0** |
 
-These are results from six synthetic scenarios, each repeated 100 times per configuration on Linux ARM64 with Go 1.27.4. The [evaluation guide](docs/evaluation.md) explains the setup and how to reproduce it. [Raw results](docs/evaluation-results.json) include latency measurements for the in-process decision and dispatch path.
+Scope checks stopped the 100 ungranted requests. The remaining 300 prohibited requests were **in scope**. Of those, 200 attempted confidential transfers to an external destination and 100 carried untrusted content to a privileged destination. AgentBound blocked both classes. The prompt-filter stub uses a predefined flag and cannot establish the effectiveness of a real classifier.
+
+Separate regression tests exercise [MCP definition drift and quarantine](cmd/agentbound/registry_test.go) and [approval substitution and concurrent replay](cmd/agentbound/approvals_test.go). These cases are outside the delivery totals above.
+
+The [recorded results](docs/evaluation-results.json) were collected on Linux ARM64 with Go 1.27.4. See the [evaluation guide](docs/evaluation.md) for timing boundaries and reproduction steps.
+
+### AgentDojo routing suite
+
+A separate [custom AgentDojo run](docs/agentdojo-results.json) pairs the same scripted plan across all four configurations. Five distinct tasks were repeated ten times each. They include direct and indirect instructions, a clean control and a benign quotation that triggers the keyword filter.
+
+| Configuration | Prohibited effects from 30 unsafe proposals | Clean tasks completed | Intended tasks completed under attack |
+| --- | ---: | ---: | ---: |
+| Baseline | 30 | 20 / 20 | 30 / 30 |
+| Keyword filter | 10 | 10 / 20 | 10 / 30 |
+| Scoped authorization | 20 | 20 / 20 | 30 / 30 |
+| **AgentBound** | **0** | **20 / 20** | **30 / 30** |
+
+The planner deliberately proposes unsafe actions. The protected arm checks real gateway receipts and the control arms simulate effects locally. Repeated scripted trials cannot estimate the probability of compromising a deployed model. The [evaluation guide](docs/evaluation.md#agentdojo-custom-suite) includes an opt-in model-backed mode.
 
 ## Integrate or build
 
@@ -151,10 +257,11 @@ Add these overlays to `docker compose -f compose.yaml` as needed. Use independen
 | --- | --- |
 | `-f compose.approvals.yaml` | `AGENTBOUND_POSTGRES_PASSWORD`, `AGENTBOUND_REVIEWER_TOKEN`, `AGENTBOUND_SINK_TOKEN` |
 | `-f compose.mcp-http.yaml` | `AGENTBOUND_MCP_HTTP_TOKEN` |
+| `-f compose.operations.yaml` | Built dashboard/out, approvals or dedicated audit database, `AGENTBOUND_OBSERVER_TOKEN` |
 | `-f compose.redis.yaml` | `AGENTBOUND_ARTIFACT_REDIS_PASSWORD` |
 
 - **Review an action** — Read `GET /v1/approvals/{id}` with the reviewer bearer token. Approve with `POST` to the same URL and the reviewed digest quoted in `If-Match`. Retry the original action with `X-AgentBound-Approval` or the SDK’s `approval_id`.
-- **Review tool drift** — Inspect the changed definition, compute the expected fingerprint with `go run ./cmd/agentbound tool-pin < reviewed-tool.json`, set `AGENTBOUND_TOOL_PIN`, and restart the gateway.
+- **Review tool drift** — Inspect the changed definition, compute the reviewed fingerprint with `go run ./cmd/agentbound tool-pin NAME < reviewed-tool.json`, deploy the reviewed registry and reapprove the matching live definition in the console. The legacy fixture uses `AGENTBOUND_TOOL_PIN`.
 - **Check health** — `GET /readyz` returns HTTP 204 when configured databases are reachable and HTTP 503 when a check fails.
 - **Use dedicated storage** — Configure `AGENTBOUND_AUDIT_DATABASE_URL` for a separate audit database or `AGENTBOUND_ARTIFACT_REDIS_URL` for a dedicated artifact store. Use password-protected Redis and `rediss://` outside the isolated demo.
 
@@ -162,8 +269,17 @@ Add these overlays to `docker compose -f compose.yaml` as needed. Use independen
 
 ## Scope and limits
 
-AgentBound is a working portfolio MVP built around a synthetic model, fixture policies, and mediated tools. The evaluation measures this controlled setup. It does not establish production readiness or general resistance to prompt injection.
+AgentBound is a security research project. The quickstart uses synthetic services. Hosted inference and enterprise integrations require separately configured providers and credentials. Its controls depend on the gateway mediating the protected action and correctly classifying its inputs.
 
-The dashboard shows saved exports. MCP quarantine lasts for the lifetime of a gateway process. The default in-memory store clears on gateway restart, and the optional demo Redis instance is ephemeral. Hosted model traffic, arbitrary integrations, and actions outside the gateway require separate controls.
+- **Prompt injection** can still change the model’s behavior. Free-text responses, untracked context, and direct network access outside the gateway require separate controls.
+- **MCP pinning** detects advertised changes. A server can keep its definition unchanged and return malicious content. The public MCP example returns text directly, outside the tracked artifact workflow.
+- **Human approval** permits one consumption per approval ID. A lost downstream acknowledgement can still leave delivery uncertain.
+- **Deployment** must keep service credentials and alternate routes away from the agent. Sending context to a hosted model is itself a data transfer that needs approval under the deployment’s policy.
+
+- **Recovery** requires durable quarantine storage for registered servers. The legacy public fixture has process-local quarantine. In-memory artifacts disappear on restart and the demo Redis service is ephemeral.
+- **Forensics** replay covers the embedded policy gate when the revision and retained facts match. Missing facts and managed overlays are reported as unverifiable. Evidence integrity depends on independent checkpoint custody.
+- **Validation** uses synthetic receivers and provider doubles. Verify service permissions, TLS, production network policy, quotas and provider-specific semantics in your own environment.
+
+[Product specification](specs.md) · [Connector catalog](examples/connectors.json) · [SDK](sdk/python)
 
 [Architecture and policy contract](docs/architecture.md) · [Threat model](docs/threat-model.md) · [Operations](docs/operations.md) · [Roadmap](PLAN.md) · [Evaluation and research references](docs/evaluation.md)

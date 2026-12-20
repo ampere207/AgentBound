@@ -13,9 +13,10 @@ import (
 //go:embed policy.rego
 var policyModule string
 
-const policyRevision = "agent-v9"
+const policyRevision = "agent-v10"
 
 type policy struct {
+	connectors connectors
 	accessPath string
 	snapshot   *accessPolicy
 	query      rego.PreparedEvalQuery
@@ -34,14 +35,25 @@ func newPolicy(ctx context.Context) (policy, error) {
 	if _, err := readAccess(path); err != nil {
 		return policy{}, err
 	}
-	return policy{query: query, accessPath: path}, nil
+	all, e := loadConnectors(os.Getenv("AGENTBOUND_CONNECTORS"))
+	if e != nil || len(all) > 0 && path == "" {
+		return policy{}, errConnector
+	}
+	return policy{query: query, accessPath: path, connectors: all}, nil
 }
 
 func (p policy) evaluate(ctx context.Context, claims delegation, session string, request proposal) (decision, error) {
+	mode := ""
+	if c := p.connectors[request.Arguments.Resource]; c != nil {
+		mode = "read"
+		if c.write() {
+			mode = "write"
+		}
+	}
 	results, err := p.query.Eval(ctx, rego.EvalInput(map[string]any{
-		"delegation": claims,
-		"session":    session,
-		"proposal":   request,
+		"connector": mode, "delegation": claims,
+		"session":  session,
+		"proposal": request,
 	}))
 	if err != nil {
 		return decision{}, fmt.Errorf("evaluate policy: %w", err)

@@ -47,10 +47,11 @@ type storedFlowData struct {
 }
 
 type flowRuntime struct {
-	inference *inference
-	artifacts artifactStore
-	model     func(context.Context, []string) (string, error)
-	deliver   func(context.Context, string, string) error
+	connectors connectors
+	inference  *inference
+	artifacts  artifactStore
+	model      func(context.Context, []string) (string, error)
+	deliver    func(context.Context, string, string) error
 }
 
 type flowDenial struct {
@@ -120,6 +121,12 @@ func (f *flowRuntime) execute(ctx context.Context, claims delegation, p proposal
 	case "flow_ingest":
 		return f.ingest(ctx, claims, args)
 	case "flow_read":
+		if c := f.connectors[args.Resource]; c != nil {
+			if len(args.Inputs) != 0 {
+				return nil, errFlowInput
+			}
+			return c.read(ctx, f, claims, args.Resource)
+		}
 		data, ok := sourceData(args.Resource)
 		if !ok || len(args.Inputs) != 0 {
 			return nil, errFlowInput
@@ -149,7 +156,7 @@ func (f *flowRuntime) execute(ctx context.Context, claims delegation, p proposal
 		data.text = text
 		return f.store(ctx, owner, time.Now(), claims.ExpiresAt, data)
 	case "flow_deliver":
-		if args.Resource == "sink/reviewed" {
+		if args.Resource == "sink/reviewed" || f.connectors[args.Resource] != nil {
 			return nil, errFlowInput
 		}
 		data, err := f.prepareDelivery(ctx, claims, args)
@@ -177,6 +184,9 @@ func (f *flowRuntime) prepareDelivery(ctx context.Context, claims delegation, ar
 		return flowData{}, err
 	}
 	clearance, minimumIntegrity, ok := sinkLimits(args.Resource)
+	if c := f.connectors[args.Resource]; c != nil && c.write() {
+		clearance, minimumIntegrity, ok = public, trusted, true
+	}
 	if !ok {
 		return flowData{}, errFlowInput
 	}

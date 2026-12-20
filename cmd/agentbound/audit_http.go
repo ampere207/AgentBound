@@ -88,7 +88,7 @@ func (a *invocationAudit) record(ctx context.Context, stage string, status int, 
 			e.Confidentiality, e.Integrity = metadata.Confidentiality, metadata.Integrity
 			e.Artifact = a.store.fingerprint("artifact", []byte(metadata.Artifact))
 			for _, source := range metadata.Sources {
-				if _, ok := sourceData(source); ok || strings.HasPrefix(source, "mcp/") || strings.HasPrefix(source, "context/") || source == "agent/task" {
+				if _, ok := sourceData(source); ok || strings.HasPrefix(source, "mcp/") || strings.HasPrefix(source, "enterprise/") || strings.HasPrefix(source, "context/") || source == "agent/task" {
 					e.Sources = append(e.Sources, source)
 				}
 			}

@@ -1,0 +1,10 @@
+services:
+  gateway:
+    environment:
+      AGENTBOUND_DASHBOARD_DIR: /console
+      AGENTBOUND_OBSERVER_TOKEN: ${AGENTBOUND_OBSERVER_TOKEN:?generate a distinct observer token}
+      AGENTBOUND_TOOL_ADMIN_TOKEN: ${AGENTBOUND_TOOL_ADMIN_TOKEN:-}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_SERVICE_NAME: agentbound
+    volumes:
+      - ./dashboard/out:/console:ro
