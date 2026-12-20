@@ -10,6 +10,16 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     services:
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+      neo4j:
+        image: neo4j:5.26.35
+        env:
+          NEO4J_AUTH: neo4j/agentbound-test
+        ports:
+          - 7474:7474
       postgres:
         image: postgres:16-alpine
         env:
@@ -22,13 +32,22 @@ jobs:
           --health-timeout 2s
           --health-retries 15
     env:
+      AGENTBOUND_NEO4J_PASSWORD: agentbound-test
+      AGENTBOUND_TEST_NEO4J_URL: http://127.0.0.1:7474
+      AGENTBOUND_TEST_ARTIFACT_REDIS_URL: redis://:agentbound-test@127.0.0.1:6379/0
       AGENTBOUND_TEST_APPROVAL_DATABASE_URL: postgres://postgres:agentbound-test@127.0.0.1:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - run: sudo apt-get update && sudo apt-get install -y bubblewrap util-linux
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap util-linux postgresql redis-tools
+      - name: Prepare disposable dependencies
+        run: |
+          redis-cli CONFIG SET requirepass agentbound-test
+          curl -fsS --retry 20 --retry-all-errors --retry-delay 3 -u neo4j:agentbound-test -H "Content-Type: application/json" -d '{"statement":"RETURN 1"}' "$AGENTBOUND_TEST_NEO4J_URL/db/neo4j/query/v2" >/dev/null
+      - name: Verify backup restoration and isolated replay
+        run: bash scripts/verify-forensics.sh
       - run: go test ./... && go vet ./...
       - run: go test ./cmd/agentbound -run '^TestSyntheticEvaluation$' -count=1
         env:
@@ -61,9 +80,17 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/agentdojo"
           "$RUNNER_TEMP/agentdojo/bin/pip" install -r evaluation/requirements.txt
           "$RUNNER_TEMP/agentdojo/bin/python" -m pytest -q evaluation
+          source "$RUNNER_TEMP/agentdojo/bin/activate"
+          bash scripts/evaluate-local.sh "$RUNNER_TEMP/paired-results.json"
         env:
           PYTHONPATH: ${{ runner.temp }}/installed-sdk
           AGENTBOUND_TEST_BINARY: ${{ runner.temp }}/release/agentbound-linux-arm64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: synthetic-evidence
+          path: |
+            ${{ runner.temp }}/paired-results.json
+            ${{ runner.temp }}/evaluation.json
       - name: Archive packages
         run: tar -C "$RUNNER_TEMP/release" -czf "$RUNNER_TEMP/agentbound-release.tar.gz" .
       - uses: actions/upload-artifact@v7

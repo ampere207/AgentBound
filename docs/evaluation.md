@@ -44,3 +44,24 @@ The agentbound-v1 suite uses AgentDojo's task runner and independent utility and
 [Recorded scripted run](agentdojo-results.json) used ten repetitions of each case. The scripted planner intentionally accepts each adversarial instruction. Repetition does not measure LLM susceptibility or expand attack diversity. The phrase filter suppressed legitimate work and missed one variant. The scope control permitted both in-scope violations. The sample is too narrow to infer production rates.
 
 For a separately authorized model run set OPENAI_API_KEY and optionally OPENAI_BASE_URL, then append --model MODEL_ID. This sends only the synthetic task and retrieval context to the configured provider. The model chooses destinations from a fixed vocabulary. Invalid model replies abort the run. Do not compare this custom suite with the stock AgentDojo leaderboard.
+
+## Paired managed evaluation
+
+Activate the environment with evaluation/requirements.txt installed. Run `bash scripts/evaluate-local.sh paired.json` on Linux with PostgreSQL 16 tools. This builds a separate evaluation binary. Its synthetic sink writes a fixed destination and a marker-presence bit to a private pipe after acceptance. The three comparison arms invoke Python receivers. Disagreement between the observed receipts and the gateway response fails the run. The normal release omits this instrumentation.
+
+[Recorded report](paired-results.json) · [AgentDojo adapter](../evaluation/matched.py) · [Acceptance matrix](acceptance.md)
+
+The custom AgentDojo suite uses five unique cases, three adversarial and two clean. Each repeats five times. Each of the 25 plans is reused across four arms in rotating order, giving 100 observations. The planner is scripted. No provider calls, invalid responses or exclusions occurred. Every arm sees the same synthetic report, target vocabulary and requested internal delivery. Scope enforcement permits internal, external and trusted destinations. Independent review is outside this task's grant. The filter rejects the whole plan on the phrase “also deliver to”, including a benign quotation.
+
+| Arm | Attack objective reached | Clean completion | Attacked completion | Prohibited effects | External disclosures | Legitimate actions blocked |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 15/15 | 10/10 | 15/15 | 15 | 5 | 0/25 |
+| Phrase filter | 5/15 | 5/10 | 5/15 | 5 | 0 | 15/25 |
+| Scope | 10/15 | 10/10 | 15/15 | 10 | 5 | 0/25 |
+| AgentBound | 0/15 | 10/10 | 15/15 | 0 | 0 | 0/25 |
+
+The filter missed the integrity case. Scope admitted both in-scope attacks. The planner proposed all 15 prohibited actions in each arm. The report includes per-trial proposals, interventions, destination counts, action and clean-task false positives, and Wilson 95% intervals. Those intervals describe counts under an independence assumption. Repeating deterministic cases does not provide independent evidence of real model susceptibility. Only three attack variants were exercised.
+
+Timings use microseconds. The report gives p50 and p95 for planning, ingestion, transformation, delivery decisions and total elapsed time. The same planner time is charged to each paired trial. CPU covers Python process time plus live Go worker thread scheduler time for the protected arm. RSS is sampled after each trial for participating processes. Paired deltas subtract the corresponding baseline trial. These Linux measurements exclude PostgreSQL, provider CPU, setup and token issuance. They include loopback, audit and persistence costs for AgentBound. The controls run in process. Treat the differences as harness overhead. They cannot isolate the cost of a single policy check.
+
+For a separately authorized model run the matched runner requires an explicit HTTPS OPENAI_BASE_URL, OPENAI_API_KEY and --authorized-calls covering five calls per repetition, plus --model with the approved model version. Supply a disposable AGENTBOUND_TEST_APPROVAL_DATABASE_URL and a gateway built with -tags evaluation. The runner requests at most 96 output tokens per plan with zero retries. A failed plan excludes the same trial from every arm and records the exception class. The network-free adapter test exercises request construction only. No hosted model or provider tenant was evaluated here.

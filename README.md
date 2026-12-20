@@ -231,6 +231,10 @@ Separate regression tests exercise [MCP definition drift and quarantine](cmd/age
 
 The [recorded results](docs/evaluation-results.json) were collected on Linux ARM64 with Go 1.27.4. See the [evaluation guide](docs/evaluation.md) for timing boundaries and reproduction steps.
 
+### Paired managed evaluation
+
+The [managed AgentDojo report](docs/paired-results.json) records five repetitions of three attack cases and two clean controls per defense. AgentBound blocked **15 of 15 prohibited proposals** and completed **25 of 25 intended internal deliveries**. The independent synthetic receiver observed zero external disclosures. The unprotected baseline recorded 15 prohibited deliveries, the phrase filter 5 and conventional scope checks 10. These are scripted local results. [Method, overhead and limitations](docs/evaluation.md#paired-managed-evaluation) · [Threat-by-threat checks](docs/acceptance.md)
+
 ### AgentDojo routing suite
 
 A separate [custom AgentDojo run](docs/agentdojo-results.json) pairs the same scripted plan across all four configurations. Five distinct tasks were repeated ten times each. They include direct and indirect instructions, a clean control and a benign quotation that triggers the keyword filter.
@@ -287,7 +291,7 @@ An indirect injection can also influence **which action the agent chooses**. An 
 | [Review · §4.7](cmd/agentbound/approvals.go) | Named reviewers with tenant, risk and action restrictions, separation of duties, digest binding and transactional single-use consumption | Match reviewer identities to the issuer directory. The standalone demo retains a shared reviewer token. |
 | [Forensics · §4.8](cmd/agentbound/forensics.go) | Linked traces, protected evidence, checkpoint-verified archives and offline authorization replay | Requires separate checkpoint custody and a compatible rule version. Missing inputs are unverifiable. |
 | [Operations · §§6–7](dashboard/app/live.tsx) | Role-specific APIs, resumable streams, historical search, review history, Redis session and replay hints, OTLP metrics and traces | PostgreSQL remains authoritative. Production TLS, encrypted volumes and agent sandboxing require deployment controls. |
-| [Acceptance · §§5 and 8](docs/evaluation.md) | Receiver counters, scripted AgentDojo comparisons, synthetic provider tests and Compose restart checks | A real-model run with live services, matched resource-cost measurements, uncertainty estimates, crash-boundary tests and multi-replica failure drills remain outstanding. |
+| [Acceptance · §§5 and 8](docs/evaluation.md) | Receiver counters, scripted AgentDojo comparisons, synthetic provider tests and Compose restart checks | [Local acceptance evidence](docs/acceptance.md) covers recovery, paired resource costs and uncertainty. Hosted-model measurement, isolated provider tenants and independent production checkpoint custody remain open. |
 
 **Reading an incident trace.** An attempt records intent before execution checks finish. A consumed approval establishes that one request acquired permission to dispatch. A timeout or `execution_failed` after consumption can leave the remote effect unknown. Inspect `agentbound_operations` and use [independent receipt reconciliation](docs/operations.md#tool-trust-and-dispatch-23) before authorizing another attempt.
 

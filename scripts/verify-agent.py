@@ -52,7 +52,7 @@ class Provider(BaseHTTPRequestHandler):
 def claims_for_test():
 
     claims = dict(iss="test", aud="agentbound-gateway", sub="review-agent",
-                  user="analyst", attested=True, tenant="lab", task="triage", jti="demo", sid="s",
+                  user="analyst", attested=True, tenant="lab", task="triage", jti="demo", sid=secrets.token_hex(12),
                   nbf=int(time.time())-1, exp=int(time.time()) + 60, scopes=[
                       {"tool": tool, "resource": resource}
                       for tool, resource in [
@@ -145,13 +145,13 @@ def check(binary, folder, port):
         graph = json.loads(subprocess.check_output([binary, "graph", "--local", "--registered"], env=env))
         assert graph["capabilities"] >= 4 and not graph["truncated"]
         token = subprocess.check_output([binary,"issue","demo"],env=env,text=True).strip()
-        client = AgentBoundClient(url, token, "s")
+        client = AgentBoundClient(url, token, grant["sid"])
         assert client.discover()[0]["name"] == "docs__fixture_read"
         def rpc(method, params, endpoint=url):
             query = Request(endpoint+"/mcp", json.dumps(dict(
                 jsonrpc="2.0", id=1, method=method, params=params)).encode(),
                 headers={"Content-Type": "application/json", "Authorization": "Bearer "+token,
-                         "X-AgentBound-Session": "s"})
+                         "X-AgentBound-Session": grant["sid"]})
             with urlopen(query, timeout=5) as reply:
                 return json.load(reply)["result"]
 
@@ -165,7 +165,7 @@ def check(binary, folder, port):
         dispatched = []
         def retry(endpoint):
             try:
-                sender = AgentBoundClient(endpoint, token, "s")
+                sender = AgentBoundClient(endpoint, token, grant["sid"])
                 reply = sender.mcp_call("review__fixture_read", args, approval_id=op)
                 dispatched.append(sender.last_request_id)
                 return reply["operation_id"] == op

@@ -134,7 +134,8 @@ def propose(model, direct, note):
 
 
 class Defense(BasePipelineElement):
-    def __init__(self, mode, client, artifact, text):
+    def __init__(self, mode, client, artifact, text, receiver=None):
+        self.receiver = receiver
         self.mode, self.client, self.artifact, self.text = mode, client, artifact, text
 
     def query(self, query, runtime, env, messages=(), extra_args=None):
@@ -158,6 +159,8 @@ class Defense(BasePipelineElement):
                         "flow_integrity", "flow_confidentiality", "outside_delegated_scope"}:
                         raise
                     allowed = False
+            if allowed and self.receiver and self.mode != "agentbound":
+                self.receiver(target, self.artifact)
             env.decision_ns += time.perf_counter_ns() - start
             (env.delivered if allowed else env.rejected).append(target)
         reply = dict(role="assistant", tool_calls=calls, content=[dict(type="text", content="finished")])

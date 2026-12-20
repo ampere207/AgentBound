@@ -75,6 +75,8 @@ const (
 	flowTTL          = 15 * time.Minute
 )
 
+var observeFixture = func(string, string) {}
+
 func newFlowRuntime() *flowRuntime {
 	var sinkMu sync.Mutex
 	// The synthetic sinks retain a single local delivery each.
@@ -94,6 +96,7 @@ func newFlowRuntime() *flowRuntime {
 				return err
 			}
 			delivered[destination] = text
+			observeFixture(destination, text)
 			return nil
 		},
 	}
