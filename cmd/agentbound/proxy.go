@@ -219,6 +219,10 @@ func (p *mcpProxy) dispatch(ctx context.Context, a arguments, operation string, 
 		return nil, e
 	}
 	schema, e := p.check(ctx, id, s, listing, name)
+	if v := facts(ctx); v != nil {
+		v.Definition = listing[name]
+		v.Quarantined = errors.Is(e, errToolQuarantined)
+	}
 	if e != nil {
 		return nil, e
 	}

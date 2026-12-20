@@ -1,10 +1,13 @@
 export const maximumFileBytes = 1_048_576;
 
 export type Finding = {
+  status?: "blocked" | "exposed";
+  change?: "Added" | "Removed" | "Unchanged";
+  principal?: string;
   path: string[];
   tools: string[];
   handoff?: boolean;
-  controls: ("model_clearance" | "flow_confidentiality" | "flow_integrity")[];
+  controls: ("model_clearance" | "flow_confidentiality" | "flow_integrity" | "permitted_egress")[];
   approval_required: boolean;
 };
 
@@ -13,6 +16,8 @@ export type Graph = {
   snapshot: string;
   policy_revision: string;
   truncated?: boolean;
+  incomplete?: boolean;
+  comparison?: string;
   capabilities: number;
   findings: Finding[];
 };
@@ -20,7 +25,7 @@ export type Graph = {
 export type AuditEvent = {
   request_id: string;
   at: string;
-  stage: "attempt" | "outcome";
+  stage: "attempt" | "outcome" | "credential" | "dispatch" | "discovery";
   operation: string;
   decision: string;
   reason: string;
@@ -65,11 +70,12 @@ function parseFinding(value: unknown): Finding {
       !Array.isArray(value.tools) || value.tools.length !== value.path.length ||
       !value.tools.every((item) => label(item, 64)) || !Array.isArray(value.controls) ||
       value.controls.length < 1 || value.controls.length > 2 ||
-      !value.controls.every((item) => item === "model_clearance" || item === "flow_confidentiality" || item === "flow_integrity") ||
+      !value.controls.every((item) => item === "model_clearance" || item === "flow_confidentiality" || item === "flow_integrity" || item === "permitted_egress") ||
       typeof value.approval_required !== "boolean") {
     throw new Error("The graph contains an invalid finding.");
   }
-  return { handoff: value.handoff === true, path: value.path, tools: value.tools, controls: value.controls, approval_required: value.approval_required };
+  return { ...(value.status === "blocked" || value.status === "exposed" ? {status:value.status} : {}),
+    ...(label(value.principal) ? {principal:value.principal} : {}), handoff: value.handoff === true, path: value.path, tools: value.tools, controls: value.controls, approval_required: value.approval_required };
 }
 
 function parseGraph(value: Record<string, unknown>): Graph {
@@ -81,13 +87,14 @@ function parseGraph(value: Record<string, unknown>): Graph {
   }
   return {
     agent: value.agent, snapshot: value.snapshot, policy_revision: value.policy_revision,
+    incomplete: Array.isArray(value.warnings) && value.warnings.length > 0,
     truncated: value.truncated === true, capabilities: value.capabilities, findings: value.findings.map(parseFinding),
   };
 }
 
 function parseAudit(value: unknown): AuditEvent {
   if (!object(value) || !identifier(value.request_id, 32) || !date(value.at) ||
-      (value.stage !== "attempt" && value.stage !== "outcome") ||
+      (value.stage !== "attempt" && value.stage !== "outcome" && value.stage !== "credential" && value.stage !== "dispatch" && value.stage !== "discovery") ||
       !label(value.operation, 64) || !label(value.decision, 64)) {
     throw new Error("The audit trace contains an invalid event.");
   }
@@ -143,6 +150,7 @@ export function parseEvidence(input: string): Imported {
 }
 
 export function findingTitle(finding: Finding): string {
+  if (finding.status === "exposed") return "Permitted external route";
   if (finding.controls.includes("model_clearance")) return "Model clearance violation";
   return finding.controls.includes("flow_confidentiality") ? "Confidentiality violation" : "Integrity violation";
 }
@@ -168,4 +176,18 @@ export function graphPaths(graph: Graph) {
     return ids;
   });
   return { end, nodes: Array.from(nodes.values()), edges: Array.from(edges.values()), paths };
+}
+
+export function compareSnapshots(before: Graph, after: Graph): Graph {
+  if (before.truncated || after.truncated || before.incomplete || after.incomplete) return after;
+  const key = (f: Finding) => JSON.stringify([f.principal, f.path, f.tools, f.controls, f.approval_required, f.status]);
+  const old = new Set(before.findings.map(key));
+  const current = new Set(after.findings.map(key));
+  const added = after.findings.filter(f => !old.has(key(f)));
+  const removed = before.findings.filter(f => !current.has(key(f)));
+  return {...after, comparison: `${added.length} added · ${removed.length} removed`, findings: [
+    ...added.map(f => ({...f, change: "Added" as const})),
+    ...removed.map(f => ({...f, change: "Removed" as const})),
+    ...after.findings.filter(f => old.has(key(f))).map(f => ({...f, change: "Unchanged" as const})),
+  ]};
 }

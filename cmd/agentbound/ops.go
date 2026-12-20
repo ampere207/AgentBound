@@ -261,7 +261,7 @@ func (o *operations) run(ctx context.Context, w http.ResponseWriter, r *http.Req
 	}
 	d := decision{Decision: "allow", Reason: path}
 	if role == "tools" {
-		e = o.proxy.reapprove(ctx, string(b), pin)
+		e = o.proxy.reapprove(context.WithValue(ctx, replayKey{}, &evidence{RequestID: a.event.RequestID}), string(b), pin)
 	} else {
 		d.PolicyRevision, e = o.publish(b)
 	}
@@ -309,22 +309,17 @@ func (o *operations) publish(b []byte) (string, error) {
 	return next.revision, os.Rename(f.Name(), path)
 }
 
-// Reconstruct only the policy inputs used by the embedded Rego module.
 func (o *operations) replay(ctx context.Context, e auditEvent) (any, error) {
-	if e.Gate == "" || e.Resource == "" || e.PolicyRevision != policyRevision {
-		return map[string]string{"status": "unverifiable — missing facts or policy version"}, nil
+	if _, err := o.audit.verify(ctx, nil); err != nil {
+		return unknown("ledger verification failed"), nil
 	}
-	c := delegation{Session: "bound"}
-	session := "different"
-	if e.SessionMatch {
-		session = c.Session
+	var raw []byte
+	var v evidence
+	err := o.audit.db.QueryRowContext(ctx, `SELECT facts FROM agentbound_facts JOIN agentbound_audit_events USING(sequence) WHERE request_id=$1 ORDER BY sequence DESC LIMIT 1`, e.RequestID).Scan(&raw)
+	if err != nil || !validFacts(e, raw) || json.Unmarshal(raw, &v) != nil {
+		return unknown("missing protected facts"), nil
 	}
-	if e.Scoped {
-		c.Scopes = []capability{{Tool: e.Operation, Resource: e.Resource}}
-	}
-	rules := policy{query: o.rules.query}
-	d, err := rules.evaluate(ctx, c, session, proposal{Tool: e.Operation, Arguments: arguments{Resource: e.Resource}})
-	return map[string]any{"scope": "embedded policy only", "matches": d.Decision == e.Gate, "replayed": d}, err
+	return reconstruct(ctx, e, &v), nil
 }
 
 func (o *operations) overview(ctx context.Context, out map[string]any, period string) error {

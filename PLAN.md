@@ -100,11 +100,17 @@ External verification remains open for provider tenants, hosted models, deployed
 
 Covers §§4.5, 4.8 and 5. Capture the facts needed for this work as part of 21–23.
 
-- [ ] **24.1** Generate versioned capability snapshots from effective registrations and policies, retaining proposed-profile analysis. Model users, grants, ownership, task boundaries, tool revisions, approved handoffs, transformations and destinations. Report excessive delegation, blocked paths, exposed paths, cycles, unresolved relationships and truncation. Require separate execution evidence for an observed incident.
-- [ ] **24.2** Link nested calls, approvals, broker attempts, outcomes, credential changes, discovery, quarantine, policy and release events into a trace. Archive versioned rules, reviewed definitions and protected minimum decision facts separately from redacted logs. Maintain independently protected checkpoints and test retention, backup, verified restoration and rollback detection.
-- [ ] **24.3** Build an offline replay path with no dispatch, provider, credential or approval-consumption capability. Reconstruct historical authority, normalized policy inputs, tool trust, data-flow checks and review eligibility. Return matched, diverged or unverifiable with reasons.
+- [x] **24.1** Generate versioned capability snapshots from effective registrations and policies, retaining proposed-profile analysis. Model users, grants, ownership, task boundaries, tool revisions, approved handoffs, transformations and destinations. Report excessive delegation, blocked paths, exposed paths, cycles, unresolved relationships and truncation. Require separate execution evidence for an observed incident.
+- [x] **24.2** Link nested calls, approvals, broker attempts, outcomes, credential changes, discovery, quarantine, policy and release events into a trace. Archive versioned rules, reviewed definitions and protected minimum decision facts separately from redacted logs. Maintain independently protected checkpoints and test retention, backup, verified restoration and rollback detection.
+- [x] **24.3** Build an offline replay path with no dispatch, provider, credential or approval-consumption capability. Reconstruct historical authority, normalized policy inputs, tool trust, data-flow checks and review eligibility. Return matched, diverged or unverifiable with reasons.
 
 **Exit test.** Compare known safe, blocked and exposed multi-agent profiles before and after a permission change. Replay the original decisions after changing live policy and tool definitions, with network access disabled. Assert zero receiver calls and unchanged approval state. Missing facts must be unverifiable. Altered, missing and rolled-back records must fail verification against an independent checkpoint.
+
+**Local verification in the Phase 24 implementation commit** used Linux arm64, Go 1.27.4, PostgreSQL 16 and Neo4j 5.26 with synthetic inputs.
+
+- 24.1 — TestRegisteredRoutes and TestNeo4jRiskGraph cover registered and proposed paths, graph persistence, permissions, exclusions and cycles. The dashboard browser smoke compares two imported graphs.
+- 24.2 — TestAuditLedger checks altered, missing and rolled-back evidence. Run `bash scripts/verify-forensics.sh` to archive the retained chain, restore a disposable database, verify the independent checkpoint and replay a reviewed operation in a network namespace.
+- 24.3 — TestReviewedMCP changes live policy and pins, checks all three verdicts and verifies unchanged receiver count and approval state. TestManagedInfluence checks historical delivery judgments. External checkpoint custody and production backup retention remain deployment responsibilities.
 
 ### 25 · Operator console and deployment
 

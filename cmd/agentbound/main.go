@@ -94,11 +94,23 @@ func invokeTool(auth verifier, rules policy, approvals *approvalService, audit *
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), budget)
 		defer cancel()
+		if a != nil {
+			req := p
+			req.Arguments.Task = ""
+			v := &evidence{Issuer: auth.issuer, RequestID: a.event.RequestID, At: time.Now(), Module: policyModule, Claims: claims, Session: sessions[0], Request: req, Registered: auth.registration != "", Connector: rules.connectors[p.Arguments.Resource]}
+			if server, name := rules.proxy.resolve(p.Arguments.Resource); server != nil {
+				v.Pin = server.Pins[name]
+				v.Write = server.isWrite(name)
+			}
+			a.facts = v
+			ctx = context.WithValue(ctx, replayKey{}, v)
+		}
 		started := time.Now()
 		evaluated, err := rules.evaluate(ctx, claims, sessions[0], p)
 		elapsed := time.Since(started)
 		observePolicy(ctx, elapsed, evaluated.Decision)
 		if a != nil && err == nil {
+			a.facts.Revision = evaluated.PolicyRevision
 			a.event.PolicyUS = max(1, elapsed.Microseconds())
 			a.event.SessionMatch = claims.Session == sessions[0]
 			for _, s := range claims.Scopes {
@@ -161,7 +173,7 @@ func invokeTool(auth verifier, rules policy, approvals *approvalService, audit *
 				if e != nil || digestOf(now) != digestOf(claims) {
 					return false
 				}
-				fresh, e := rules.evaluate(ctx, now, sessions[0], p)
+				fresh, e := rules.evaluate(context.WithValue(ctx, replayKey{}, (*evidence)(nil)), now, sessions[0], p)
 				return e == nil && fresh.Decision == evaluated.Decision && fresh.PolicyRevision == evaluated.PolicyRevision
 			})
 		}
@@ -288,6 +300,12 @@ func listenAddress(fallback string) string {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "replay" {
+		if err := offline(os.Args[2:], os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "reconcile" {
 		db, e := openAudit(os.Getenv("AGENTBOUND_APPROVAL_DATABASE_URL"), nil)
 		if e != nil || os.Getenv("AGENTBOUND_APPROVAL_DATABASE_URL") == "" {

@@ -21,6 +21,8 @@ type auditStore struct {
 }
 
 type auditEvent struct {
+	Facts            string `json:"facts_digest,omitempty"`
+	protected        []byte
 	CredentialExpiry int64  `json:"credential_expiry,omitempty"`
 	Previous         string `json:"previous_decision,omitempty"`
 	Generation       int64  `json:"generation,omitempty"`
@@ -91,7 +93,7 @@ func (s *auditStore) init(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(594135739)`); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, quotaDDL+trustDDL+historyDDL+`CREATE TABLE IF NOT EXISTS agentbound_versions (revision text PRIMARY KEY, document bytea NOT NULL, archived_at timestamptz NOT NULL DEFAULT now());CREATE TABLE IF NOT EXISTS agentbound_audit_ledger (
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS agentbound_facts(sequence bigint PRIMARY KEY, facts bytea NOT NULL); REVOKE ALL ON agentbound_facts FROM PUBLIC;`+quotaDDL+trustDDL+historyDDL+`CREATE TABLE IF NOT EXISTS agentbound_versions (revision text PRIMARY KEY, document bytea NOT NULL, archived_at timestamptz NOT NULL DEFAULT now());CREATE TABLE IF NOT EXISTS agentbound_audit_ledger (
 		singleton boolean PRIMARY KEY CHECK (singleton), id text NOT NULL
 	);
 	CREATE TABLE IF NOT EXISTS agentbound_audit_events (
@@ -146,6 +148,11 @@ func (s *auditStore) append(ctx context.Context, e auditEvent) error {
 		return err
 	}
 	sequence++
+	if e.Facts != "" {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO agentbound_facts VALUES($1,$2)", sequence, e.protected); err != nil {
+			return err
+		}
+	}
 	hash := hashAuditEvent(ledger, sequence, previous, data)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO agentbound_audit_events
 		(sequence, request_id, event, previous_hash, hash) VALUES ($1,$2,$3,$4,$5)`,
@@ -170,7 +177,7 @@ func (s *auditStore) verify(ctx context.Context, anchor *auditCheckpoint) (audit
 		return head, errors.New("checkpoint does not match ledger")
 	}
 	anchored := anchor == nil || anchor.Sequence == 0
-	rows, err := tx.QueryContext(ctx, `SELECT sequence, request_id, event, previous_hash, hash FROM agentbound_audit_events ORDER BY sequence`)
+	rows, err := tx.QueryContext(ctx, `SELECT sequence, request_id, event, previous_hash, hash,facts FROM agentbound_audit_events LEFT JOIN agentbound_facts USING(sequence) ORDER BY sequence`)
 	if err != nil {
 		return head, err
 	}
@@ -178,14 +185,14 @@ func (s *auditStore) verify(ctx context.Context, anchor *auditCheckpoint) (audit
 	for rows.Next() {
 		var sequence int64
 		var requestID, previous, hash string
-		var data []byte
-		if err := rows.Scan(&sequence, &requestID, &data, &previous, &hash); err != nil {
+		var data, protected []byte
+		if err := rows.Scan(&sequence, &requestID, &data, &previous, &hash, &protected); err != nil {
 			return head, err
 		}
 		var event auditEvent
 		if sequence != head.Sequence+1 || previous != head.Hash ||
 			hash != hashAuditEvent(head.Ledger, sequence, previous, data) ||
-			json.Unmarshal(data, &event) != nil || requestID != event.RequestID {
+			json.Unmarshal(data, &event) != nil || requestID != event.RequestID || !validFacts(event, protected) {
 			return head, fmt.Errorf("audit chain mismatch at event %d", sequence)
 		}
 		head.Sequence, head.Hash = sequence, hash
@@ -206,7 +213,15 @@ func (s *auditStore) verify(ctx context.Context, anchor *auditCheckpoint) (audit
 }
 
 func (s *auditStore) trace(ctx context.Context, id string, out io.Writer) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT event FROM agentbound_audit_events WHERE request_id=$1 ORDER BY sequence`, id)
+	rows, err := s.db.QueryContext(ctx, `WITH RECURSIVE events AS (SELECT sequence,request_id,event,convert_from(event,'UTF8')::jsonb j FROM agentbound_audit_events),
+ links AS (SELECT request_id id,unnest(ARRAY[request_id,j->>'parent_request',j->>'approval',j->>'previous_decision']) ref FROM events),
+ related(id) AS (SELECT $1::text UNION SELECT b.id FROM related r JOIN links a ON a.id=r.id JOIN links b ON a.ref=b.ref)
+ SELECT event FROM events WHERE request_id IN (SELECT id FROM related)
+ OR (j->>'operation' IN ('publish','rollback') AND j->>'policy_revision' IN
+ (SELECT j->>'policy_revision' FROM events JOIN related ON id=request_id))
+ OR (j->>'operation'='tool_reapproval' AND (j->>'resource',j->>'tool_revision') IN
+ (SELECT j->>'resource',j->>'tool_revision' FROM events JOIN related ON id=request_id WHERE j->>'operation'='tool_discovery'))
+ ORDER BY sequence`, id)
 	if err != nil {
 		return err
 	}
@@ -251,6 +266,18 @@ func runAuditCommand(args []string, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	switch args[0] {
+	case "archive":
+		if len(args) != 2 {
+			return errAccess
+		}
+		head, e := s.verify(ctx, nil)
+		if e != nil {
+			return e
+		}
+		if e = s.archive(ctx, args[1], head); e != nil {
+			return e
+		}
+		return json.NewEncoder(out).Encode(head)
 	case "trace":
 		if len(args) != 2 || !isHexSize(args[1], 16) {
 			return errors.New("trace requires a request ID")

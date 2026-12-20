@@ -193,6 +193,11 @@ func (f *flowRuntime) transfer(ctx context.Context, c delegation, p proposal) (j
 	data.parents = ids
 	data.text = text[0]
 	data.revision = h.Policy
+	if v := facts(ctx); v != nil {
+		v.Transfer = &rule
+		sum := sha256.Sum256([]byte(data.text))
+		v.ReleaseDigest = hex.EncodeToString(sum[:])
+	}
 	if rule.PublicSHA != "" {
 		sum := sha256.Sum256([]byte(data.text))
 		if hex.EncodeToString(sum[:]) != rule.PublicSHA {

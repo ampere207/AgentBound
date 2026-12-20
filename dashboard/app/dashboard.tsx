@@ -8,7 +8,7 @@ import type { Edge, Node, NodeProps } from "@xyflow/react";
 import Live from "./live";
 import { demoApprovals, demoAudit, demoGraph } from "../lib/demo";
 import {
-  findingTitle, graphPaths, maximumFileBytes, parseEvidence,
+  compareSnapshots, findingTitle, graphPaths, maximumFileBytes, parseEvidence,
 } from "../lib/evidence";
 import type { Approval, AuditEvent, Finding, Graph } from "../lib/evidence";
 
@@ -84,7 +84,7 @@ function Findings({ graph, selected, onSelect }: { graph: Graph | null; selected
     <div className="graph-grid">
       <section className="panel graph-panel" aria-label="Capability graph">
         <div className="panel-header">
-          <div><h2>Capability graph</h2><p>{graph?.truncated ? "Partial results — traversal limit reached" : "Paths flagged by the runtime’s flow rules"}</p></div>
+          <div><h2>Capability graph</h2><p>{graph?.truncated || graph?.incomplete ? "Partial results · check analysis warnings" : graph?.comparison ?? "Projected routes · execution requires separate evidence"}</p></div>
           {graph && <Badge tone="cyan">{graph.agent}</Badge>}
         </div>
         {graph?.findings.length ? <RouteGraph graph={graph} selected={selected} /> :
@@ -95,11 +95,12 @@ function Findings({ graph, selected, onSelect }: { graph: Graph | null; selected
         <div className="panel-header"><div><h2>Path details</h2><p>{graph?.findings.length ?? 0} flagged paths</p></div></div>
         {finding && graph ? <>
           <div className="detail-body">
-            <div className="detail-top"><Badge tone="amber">{finding.handoff ? "Proposed handoff" : "Blocked by policy"}</Badge><span className="mono">PATH {String(selected + 1).padStart(2, "0")}</span></div>
+            <div className="detail-top"><Badge tone="amber">{finding.change ?? (finding.status === "exposed" ? "Exposed" : finding.handoff && !finding.status ? "Proposed handoff" : "Blocked by policy")}</Badge><span className="mono">PATH {String(selected + 1).padStart(2, "0")}</span></div>
             <h3>{findingTitle(finding)}</h3>
+            {finding.principal && <p>{finding.principal} · {finding.status}</p>}
             <ol className="path-steps">
               {finding.path.map((value, index) => <li key={index}>
-                <span className="step-dot" /><div><small>{index === 0 ? "Source" : index === finding.path.length - 1 ? "Destination" : "Model"}</small><strong title={value}>{value}</strong></div>
+                <span className="step-dot" /><div><small>{index === 0 ? "Source" : index === finding.path.length - 1 ? "Destination" : finding.tools[index] === "flow_transfer" ? "Handoff" : "Model"}</small><strong title={value}>{value}</strong></div>
               </li>)}
             </ol>
             <div className="control-list">{finding.controls.map((control) => <code key={control}>{control}</code>)}</div>
@@ -148,7 +149,7 @@ function Audit({ events, full, onOpen }: { events: AuditEvent[]; full: boolean; 
     </tr></thead><tbody>{(full ? rows : rows.slice(0, 3)).map((event, index) => <tr key={`${event.request_id}-${index}`}>
       <td className="mono" title={event.at}>{timestamp(event.at)}</td>
       <td><strong>{event.operation}</strong>{event.resource && <span className="table-secondary">{event.resource}</span>}</td>
-      <td><Badge tone={decisionTone[event.decision]}>{decisionLabel[event.decision] ?? event.decision}{full && event.stage === "attempt" ? " · attempt" : ""}</Badge></td>
+      <td><Badge tone={decisionTone[event.decision]}>{decisionLabel[event.decision] ?? event.decision}{full && event.stage !== "outcome" ? " · " + event.stage : ""}</Badge></td>
       <td className="mono">{event.reason || "—"}</td>
       {full && <td className="mono wrap">{event.request_id}</td>}
     </tr>)}</tbody></table></div> : <Empty>{events.length ? "No events match your filters." : "Import an audit trace to view events."}</Empty>}
@@ -183,7 +184,7 @@ export default function Dashboard() {
   const pending = approvals.filter((approval) => approval.state === "pending").length;
   const counts = [
     { label: "Projected capabilities", value: graph?.capabilities ?? 0, detail: "In the loaded profile", icon: "⌘", tone: "cyan" },
-    { label: "Flagged paths", value: graph?.findings.length ?? 0, detail: "Blocked by flow rules", icon: "◇", tone: "amber" },
+    { label: "Flagged paths", value: graph?.findings.length ?? 0, detail: "Projected routes", icon: "◇", tone: "amber" },
     { label: "Audit outcomes", value: outcomes.length, detail: "In loaded traces", icon: "≡", tone: "green" },
     { label: "Pending approvals", value: pending, detail: "In loaded records", icon: "◷", tone: "violet" },
   ];
@@ -201,7 +202,7 @@ export default function Dashboard() {
         setDemo(false);
       }
       if (evidence.kind === "graph") {
-        setGraph(evidence.graph);
+        setGraph(!demo && graph ? compareSnapshots({...graph, findings: graph.findings.filter(f => f.change !== "Removed")}, evidence.graph) : evidence.graph);
         setSelected(0);
         setView("Risk paths");
       } else if (evidence.kind === "audit") {

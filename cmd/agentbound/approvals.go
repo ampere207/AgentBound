@@ -69,8 +69,8 @@ func (s approvalStore) init(ctx context.Context) error {
  END IF; END $$;
  CREATE TABLE IF NOT EXISTS agentbound_review_events (
  approval text NOT NULL, state text NOT NULL, actor text NOT NULL, reason text NOT NULL, at timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY(approval,state));
- CREATE OR REPLACE VIEW agentbound_review_history AS
- SELECT * FROM agentbound_review_events UNION ALL
+ ALTER TABLE agentbound_review_events ADD COLUMN IF NOT EXISTS authority bytea; CREATE OR REPLACE VIEW agentbound_review_history AS
+ SELECT approval,state,actor,reason,at FROM agentbound_review_events UNION ALL
  SELECT id,'expired','runtime','deadline',expires_at FROM agentbound_approvals WHERE expires_at<=now() AND state IN ('pending','approved');`+operationDDL)
 	return err
 }
@@ -181,9 +181,11 @@ func (s *approvalService) review(w http.ResponseWriter, r *http.Request) {
 	if reason != "verified" && reason != "risk" && reason != "withdrawn" {
 		reason = "unspecified"
 	}
+	actor.TokenHash = ""
+	proof, _ := json.Marshal(actor)
 	result, err := s.store.db.ExecContext(ctx, `WITH changed AS (
  UPDATE agentbound_approvals SET state=$1 WHERE id=$2 AND digest=$3 AND state=$4 AND expires_at>clock_timestamp() RETURNING id)
- INSERT INTO agentbound_review_events(approval,state,actor,reason) SELECT id,$1,$5,$6 FROM changed`, to, id, matches[0][1:65], from, actor.Name, reason)
+ INSERT INTO agentbound_review_events(approval,state,actor,reason,authority) SELECT id,$1,$5,$6,$7 FROM changed`, to, id, matches[0][1:65], from, actor.Name, reason, proof)
 	var n int64
 	if err == nil {
 		n, err = result.RowsAffected()
@@ -297,6 +299,15 @@ func (s *approvalService) invoke(ctx context.Context, claims delegation, p propo
 	if !recheck(ctx) {
 		return deny(403, "authority_changed")
 	}
+	if v := facts(ctx); v != nil {
+		r := &reviewProof{Expected: digest, Binding: &binding}
+		var raw []byte
+		err = s.store.db.QueryRowContext(ctx, `SELECT digest,a.state,expires_at,clock_timestamp(),COALESCE(actor,''),authority FROM agentbound_approvals a LEFT JOIN agentbound_review_events b ON b.approval=a.id AND b.state='approved' WHERE a.id=$1`, ids[0]).Scan(&r.Digest, &r.State, &r.Expires, &r.At, &r.Actor, &raw)
+		if err == nil {
+			json.Unmarshal(raw, &r.Authority)
+			v.Review = r
+		}
+	}
 	ok, err := s.store.dispatch(ctx, ids[0], digest)
 	if err != nil {
 		return deny(http.StatusServiceUnavailable, "approvals_unavailable")
@@ -305,6 +316,13 @@ func (s *approvalService) invoke(ctx context.Context, claims delegation, p propo
 		return deny(http.StatusForbidden, "approval_invalid")
 	}
 
+	if h := sessionHistory(ctx); h != nil {
+		ev := auditEvent{RequestID: h.Root, Stage: "dispatch", Decision: "allow", Operation: p.Tool, Resource: p.Arguments.Resource, Approval: h.store.fingerprint("approval", []byte(ids[0])), ToolRevision: binding.ToolRevision, PolicyRevision: d.PolicyRevision}
+		if h.store.append(ctx, ev) != nil {
+			_ = s.store.finish(ids[0], "rejected")
+			return deny(503, "audit_unavailable")
+		}
+	}
 	var result json.RawMessage
 	if mcp {
 		_, err = s.flows.proxy.dispatch(ctx, p.Arguments, ids[0], false, binding.RegistryRevision)

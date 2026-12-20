@@ -36,6 +36,9 @@ try {
   await upload("graph.json", JSON.stringify({ ...demoGraph, agent: "imported-agent" }));
   await page.getByRole("heading", { name: "Risk paths" }).waitFor();
   await page.getByText("imported-agent").waitFor();
+  await upload("after.json", JSON.stringify({ ...demoGraph, agent:"imported-agent", findings:demoGraph.findings.slice(1) }));
+  await page.getByText("0 added · 1 removed").waitFor();
+  await page.getByText("Removed", { exact: true }).waitFor();
 
   await upload("trace.jsonl", demoAudit.map((event) => JSON.stringify(event)).join("\n"));
   await page.getByLabel("Decision", { exact: true }).selectOption("deny");

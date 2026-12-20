@@ -85,6 +85,24 @@ func (a *auditStore) observeDefinition(ctx context.Context, alias string, s *mcp
 	if e = tx.Commit(); e != nil {
 		return e
 	}
+	id, err := randomAuditID()
+	if err != nil {
+		return err
+	}
+	if v := facts(ctx); v != nil {
+		id = v.RequestID
+	}
+	ev := auditEvent{RequestID: id, Operation: "tool_discovery", Resource: alias, ToolRevision: pin, Stage: "discovery", Decision: "allow", User: actor}
+	if blocked {
+		ev.Decision = "deny"
+		ev.Reason = "tool_quarantined"
+	}
+	if actor != "" {
+		ev.Operation = "tool_reapproval"
+	}
+	if err = a.append(ctx, ev); err != nil {
+		return err
+	}
 	if blocked {
 		return errToolQuarantined
 	}

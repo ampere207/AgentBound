@@ -137,6 +137,7 @@ func (m *inference) run(ctx context.Context, f *flowRuntime, c delegation, args 
 		data.expires = time.Unix(c.ExpiresAt, 0)
 	}
 	data.provenance = append(data.provenance, "agent/task")
+	captureFlow(ctx, data, m.clearance, untrusted, true)
 	if data.secrecy > m.clearance {
 		return nil, &flowDenial{403, "model_clearance"}
 	}
@@ -170,6 +171,7 @@ func (m *inference) run(ctx context.Context, f *flowRuntime, c delegation, args 
 		if data.secrecy > m.clearance {
 			return nil, errProvenance
 		}
+		captureFlow(ctx, data, m.clearance, untrusted, true)
 		if !recheck(ctx) {
 			return nil, errProvenance
 		}

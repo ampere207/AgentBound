@@ -128,6 +128,7 @@ func TestReviewedMCP(t *testing.T) {
 	}
 	auth := verifier{issuer: "test-issuer", key: make([]byte, 32)}
 	claims := delegation{Issuer: auth.issuer, Audience: audience, Agent: "review-agent", User: "analyst", Tenant: "lab", Task: "triage", Attested: true, ID: id, Session: id, ExpiresAt: time.Now().Unix() + 60, Scopes: []capability{{"mcp_call", resource}}}
+	var requestID string
 	handler := invokeTool(auth, rules, svc, a, "", nil)
 	invoke := func(arg, approval string, want int) string {
 		t.Helper()
@@ -141,6 +142,7 @@ func TestReviewedMCP(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		handler(w, r)
+		requestID = w.Header().Get("X-AgentBound-Request-ID")
 		var d decision
 		json.Unmarshal(w.Body.Bytes(), &d)
 		if w.Code != want {
@@ -189,6 +191,40 @@ func TestReviewedMCP(t *testing.T) {
 		t.Fatal("premature dispatch")
 	}
 	invoke(arg, fresh, 200)
+	head, err := a.verify(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := t.TempDir() + "/case"
+	if err = a.archive(ctx, path, head); err != nil {
+		t.Fatal(err)
+	}
+	// Change both live inputs. Replay must use only the captured evidence.
+	if err = os.WriteFile(rules.accessPath, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	server.Pins["fixture_read"] = strings.Repeat("0", 64)
+	event, v, err := readArchive(path, head, requestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := reconstruct(ctx, event, v); !result.Matches {
+		t.Fatal(result)
+	}
+	if reconstruct(ctx, event, nil).Status != "unverifiable" {
+		t.Fatal("missing evidence")
+	}
+	event.Decision = "deny"
+	if reconstruct(ctx, event, v).Status != "diverged" {
+		t.Fatal("mismatched outcome")
+	}
+	if rec, err := svc.store.get(ctx, fresh); err != nil || rec.State != "consumed" || calls != 1 {
+		t.Fatal("replay changed state")
+	}
+	if err = os.WriteFile(rules.accessPath, bytes.ReplaceAll(access, []byte("docs__fixture_read"), []byte(resource)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	server.Pins["fixture_read"] = defaultFixturePin
 	invoke(arg, fresh, 403)
 	if calls != 1 {
 		t.Fatal("duplicate call")

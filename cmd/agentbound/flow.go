@@ -194,6 +194,7 @@ func (f *flowRuntime) prepareDelivery(ctx context.Context, claims delegation, ar
 	if !ok {
 		return flowData{}, errFlowInput
 	}
+	captureFlow(ctx, data, clearance, minimumIntegrity, false)
 	if data.secrecy > clearance {
 		return flowData{}, &flowDenial{http.StatusForbidden, "flow_confidentiality"}
 	}

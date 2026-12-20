@@ -19,3 +19,6 @@ sdk/python/dist/
 
 .venv/
 .pytest_cache/
+
+# Private replay archives
+*.abarchive

@@ -70,6 +70,8 @@ func TestNeo4jRiskGraph(t *testing.T) {
 		t.Fatalf("invalid report %s", out.String())
 	}
 	routes := map[string]string{
+		"fixture/external-note,sink/external":             "permitted_egress",
+		"fixture/external-note,model/local,sink/external": "permitted_egress",
 		"fixture/customer,sink/external":                  "flow_confidentiality",
 		"fixture/customer,model/local,sink/external":      "flow_confidentiality",
 		"fixture/external-note,sink/reviewed":             "flow_integrity",

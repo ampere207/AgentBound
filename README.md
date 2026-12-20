@@ -155,7 +155,7 @@ The [derived-flow test](cmd/agentbound/flow_test.go) checks that the delivery co
 
 ## Explore the evidence
 
-**Live operations** connects to the gateway on the same origin. It polls every four seconds and clears stale data if a request fails. The observer can search recent events, inspect traces, view daily denials and policy p50/p95, export redacted evidence, replay supported decisions and check a ledger anchor. Separate credentials unlock review, tool administration and policy publication.
+**Live operations** connects to the gateway on the same origin. It polls every four seconds and clears stale data if a request fails. The observer can search recent events, inspect traces, view daily denials and policy p50/p95, export redacted evidence, reconstruct supported historical decisions and check a ledger anchor. Separate credentials unlock review, tool administration and policy publication.
 
 To test the console with real gateway events, build the static site and run the disposable stack.
 
@@ -182,7 +182,7 @@ With Node.js 24 or later, open the local URL and choose **Import evidence**.
 
 | View | What to import |
 | --- | --- |
-| **Risk paths** | An AgentBound graph report. Go evaluates an operator-supplied profile and finds direct and model-mediated paths that would violate confidentiality or integrity rules. Neo4j can store the snapshot. Each finding shows the path and the control that would block it. |
+| **Risk paths** | Generate a proposed profile or snapshot current registrations with `agentbound graph --local --registered`. Import two complete snapshots in order to compare routes. Exposed means permitted egress in the modeled configuration. Only execution evidence can establish an incident. |
 | **Audit trail** | A JSONL trace exported by request ID from PostgreSQL. |
 | **Approvals** | A saved JSON record from the reviewer endpoint. The status reflects the time of export. |
 
@@ -282,11 +282,11 @@ An indirect injection can also influence **which action the agent chooses**. An 
 | [Policy · §4.2](cmd/agentbound/target.go) | Role and argument constraints, tenant, owner and purpose checks, approved recipient domains, scoped repository and environment targets | Providers must enforce record ownership and conditional mutation contracts. Native GitHub merge is refused because the configured branch and base revision must also be enforced. |
 | [Information flow · §4.3](cmd/agentbound/session.go) | Durable decision history, protected context, expiring artifacts, provider clearance, checked transfers and digest-specific release | Trusted integrations must capture external history and extract attachment text. Recover a stranded session by investigating and reissuing authority. |
 | [MCP · §4.4](cmd/agentbound/proxy.go) | Go MCP SDK, scoped discovery, schema checks, isolated local workers, PostgreSQL quarantine and definition changes, reviewed writes | Stateless JSON HTTP and newline stdio. Linux worker requirements and downstream read-only permissions are described in [operations](docs/operations.md). |
-| [Graph · §4.5](cmd/agentbound/paths.go) | Bounded paths over supplied scopes and declared agent handoffs, with clearance and integrity findings | Handoffs are modeling assumptions. The graph does not establish actual delegations, prove exposed routes or detect all forms of privilege expansion. Snapshot comparison covers findings in the CLI. |
+| [Graph · §4.5](cmd/agentbound/paths.go) | Proposed profiles, registered grant chains, checked handoffs, Neo4j projections, route changes, cycles and exclusions | Bounded traversal. Inspect warnings and truncation. Conditional release depends on the actual content digest. |
 | [Broker · §4.6](cmd/agentbound/dispatch.go) | Reloadable credentials, scoped leases, shared quotas, durable operation IDs, outcome tracking and evidence-based reconciliation | Supply the credential and receipt services for the chosen provider. A remote service can ignore idempotency keys. |
 | [Review · §4.7](cmd/agentbound/approvals.go) | Named reviewers with tenant, risk and action restrictions, separation of duties, digest binding and transactional single-use consumption | Match reviewer identities to the issuer directory. The standalone demo retains a shared reviewer token. |
-| [Forensics · §4.8](cmd/agentbound/ops.go) | Redacted ledger, request traces, checkpoint verification and side-effect-free replay of the current embedded policy gate | Replay cannot reconstruct historical policies, managed access decisions, input labels or approval consumption. Credential lifecycle and discovery events have incomplete coverage. Operators retain independent anchors and backups. |
-| [Operations · §§6–7](dashboard/app/live.tsx) | Role-specific APIs, four-second polling, latest 200 events, 24-hour and seven-day statistics, OTLP metrics and traces | No continuous event stream, full historical search or dashboard snapshot diff. Redis holds encrypted artifacts. Shared session and replay caches are absent. Production TLS, encrypted volumes and agent sandboxing require deployment controls. |
+| [Forensics · §4.8](cmd/agentbound/forensics.go) | Linked traces, protected evidence, checkpoint-verified archives and offline authorization replay | Requires separate checkpoint custody and a compatible rule version. Missing inputs are unverifiable. |
+| [Operations · §§6–7](dashboard/app/live.tsx) | Role-specific APIs, four-second polling, latest 200 events, 24-hour and seven-day statistics, OTLP metrics and traces | No continuous event stream, or full historical search. Redis holds encrypted artifacts. Shared session and replay caches are absent. Production TLS, encrypted volumes and agent sandboxing require deployment controls. |
 | [Acceptance · §§5 and 8](docs/evaluation.md) | Receiver counters, scripted AgentDojo comparisons, synthetic provider tests and Compose restart checks | A real-model run with live services, matched resource-cost measurements, uncertainty estimates, crash-boundary tests and multi-replica failure drills remain outstanding. |
 
 **Reading an incident trace.** An attempt records intent before execution checks finish. A consumed approval establishes that one request acquired permission to dispatch. A timeout or `execution_failed` after consumption can leave the remote effect unknown. Inspect `agentbound_operations` and use [independent receipt reconciliation](docs/operations.md#tool-trust-and-dispatch-23) before authorizing another attempt.
@@ -300,7 +300,7 @@ AgentBound is a security research project. The quickstart uses synthetic service
 - **Human approval** permits one consumption per approval ID. A lost downstream acknowledgement can still leave delivery uncertain.
 - **Deployment** must keep service credentials and alternate routes away from the agent. Sending context to a hosted model is itself a data transfer that needs approval under the deployment’s policy.
 - **Recovery** requires durable quarantine storage for registered servers. The legacy public fixture has process-local quarantine. In-memory artifacts disappear on restart and the demo Redis service is ephemeral.
-- **Forensics** replay covers the embedded policy gate when the revision and retained facts match. Missing facts and managed overlays are reported as unverifiable. Evidence integrity depends on independent checkpoint custody.
+- **Forensics** uses protected inputs to reconstruct decisions without calling tools or consuming approvals. See [archive, replay and restore](docs/operations.md#capability-snapshots-and-forensics-24).
 - **Validation** uses synthetic receivers and provider doubles. Verify service permissions, TLS, production network policy, quotas and provider-specific semantics in your own environment.
 
 [Product specification](specs.md) · [Connector catalog](examples/connectors.json) · [SDK](sdk/python)

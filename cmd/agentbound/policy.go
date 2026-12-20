@@ -91,6 +91,9 @@ func (p policy) evaluate(ctx context.Context, claims delegation, session string,
 			return decision{}, err
 		}
 	}
+	if v := facts(ctx); v != nil && v.Access == nil {
+		v.Access = a
+	}
 	if a != nil {
 		revision = a.revision
 		if !a.active(claims) {

@@ -169,7 +169,7 @@ func (c *connector) request(ctx context.Context, operation, text string) (string
 		if h := sessionHistory(ctx); h != nil {
 			id = h.Root
 		}
-		ev := auditEvent{Tenant: c.Tenant, User: c.Owner, Task: c.Purpose, CredentialExpiry: expires, Operation: "credential_acquired", Stage: "credential", Resource: c.alias, RequestID: id, ToolRevision: c.revision, RequestDigest: c.audit.fingerprint("credential", []byte(token))}
+		ev := auditEvent{Tenant: c.Tenant, User: c.Owner, Task: c.Purpose, CredentialExpiry: expires, Operation: "credential_acquired", Stage: "credential", Decision: "allow", Resource: c.alias, RequestID: id, ToolRevision: c.revision, RequestDigest: c.audit.fingerprint("credential", []byte(token))}
 		if c.audit.append(ctx, ev) != nil {
 			return "", errPrecondition
 		}

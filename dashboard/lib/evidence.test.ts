@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { graphPaths, parseEvidence } from "./evidence.ts";
+import { compareSnapshots, graphPaths, parseEvidence } from "./evidence.ts";
 
 const graph = {
   snapshot: "0".repeat(32), agent: "test-agent", policy_revision: "fixture-v5", capabilities: 3,
@@ -48,4 +48,16 @@ test("multi-agent traces keep their intermediate steps", () => {
   assert.equal(evidence.graph.truncated, true);
   assert.equal(evidence.graph.findings[0].handoff, true);
   assert.deepEqual(graphPaths(evidence.graph).paths[0], ["0/a/doc","1/a/model","2/b/model","3/b/sink"]);
+});
+
+test("snapshot comparison separates permitted egress from blocked paths", () => {
+  const first = parseEvidence(JSON.stringify(graph));
+  const next = parseEvidence(JSON.stringify({...graph, findings: [
+    {...graph.findings[1], status:"exposed", controls:["permitted_egress"], approval_required:false}
+  ]}));
+  if (first.kind !== "graph" || next.kind !== "graph") assert.fail();
+  const diff = compareSnapshots(first.graph, next.graph);
+  assert.equal(diff.comparison, "1 added · 2 removed");
+  assert.equal(diff.findings[0].status, "exposed");
+  assert.equal(diff.findings[1].change, "Removed");
 });

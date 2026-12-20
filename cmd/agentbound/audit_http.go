@@ -11,6 +11,7 @@ import (
 )
 
 type invocationAudit struct {
+	facts *evidence
 	store *auditStore
 	event auditEvent
 }
@@ -69,6 +70,14 @@ func (a *invocationAudit) record(ctx context.Context, stage string, status int, 
 		return true
 	}
 	e := a.event
+	if a.facts != nil {
+		raw, err := json.Marshal(a.facts.minimum())
+		if err != nil {
+			return false
+		}
+		e.protected = raw
+		e.Facts = digestOf(raw)
+	}
 	e.Stage, e.Status, e.Decision, e.Reason, e.PolicyRevision = stage, status, d.Decision, d.Reason, d.PolicyRevision
 	if d.ApprovalID != "" {
 		e.Approval = a.store.fingerprint("approval", []byte(d.ApprovalID))

@@ -12,6 +12,7 @@ import (
 )
 
 type graphProfile struct {
+	grant    *delegation
 	User     string         `json:"user,omitempty"`
 	Tenant   string         `json:"tenant,omitempty"`
 	Task     string         `json:"task,omitempty"`
@@ -22,6 +23,12 @@ type graphProfile struct {
 }
 
 type graphNode struct {
+	Grant       string `json:"grant"`
+	Parent      string `json:"parent_grant"`
+	Session     string `json:"session"`
+	Owner       string `json:"owner"`
+	Destination string `json:"destination"`
+
 	Agent           string          `json:"agent"`
 	User            string          `json:"user"`
 	Tenant          string          `json:"tenant"`
@@ -41,6 +48,10 @@ type graphEdge struct {
 }
 
 type graphFinding struct {
+	Status    string `json:"status"`
+	Principal string `json:"principal"`
+	Revision  string `json:"policy_revision"`
+
 	Handoff  bool     `json:"handoff,omitempty"`
 	Path     []string `json:"path"`
 	Tools    []string `json:"tools"`
@@ -152,13 +163,30 @@ FOREACH (item IN $nodes |
     snapshot:$id, agent:item.agent, tenant:item.tenant, principal:item.user, task:item.task, pin:item.pin, tool:item.tool, resource:item.resource, kind:item.kind,
     effect:item.effect, confidentiality:item.confidentiality, integrity:item.integrity
   })
+  SET cap.owner=item.owner, cap.destination=item.destination, cap.grant_id=item.grant, cap.session=item.session
+  MERGE (u:AgentBoundUser {snapshot:$id,tenant:item.tenant,name:item.user})
+  MERGE (u)-[:REPRESENTED_BY]->(principal)
+  MERGE (task:AgentBoundTask {snapshot:$id,name:item.task,tenant:item.tenant})
+  MERGE (principal)-[:ASSIGNED]->(task)
+  FOREACH (_ IN CASE WHEN item.grant='' THEN [] ELSE [1] END |
+    MERGE (g:AgentBoundGrant {snapshot:$id,id:item.grant})
+    SET g.parent=item.parent_grant
+    MERGE (principal)-[:HOLDS]->(g)
+    CREATE (g)-[:PERMITS]->(cap))
   CREATE (principal)-[:MAY_INVOKE]->(cap)
 )
+FOREACH (item IN $nodes |
+ FOREACH (_ IN CASE WHEN item.parent_grant='' THEN [] ELSE [1] END |
+ MERGE (child:AgentBoundGrant {snapshot:$id,id:item.grant})
+ MERGE (parent:AgentBoundGrant {snapshot:$id,id:item.parent_grant})
+ MERGE (parent)-[:DELEGATES]->(child)))
+FOREACH (finding IN $findings |
+ CREATE (snapshot)-[:PROJECTS]->(:AgentBoundRoute {status:finding.status, path:finding.path, controls:finding.controls, requires_review:finding.approval_required}))
 WITH snapshot
 UNWIND $edges AS edge
 MATCH (snapshot)-[:HAS_CAPABILITY]->(a:AgentBoundCapability {resource:edge.from}),
       (snapshot)-[:HAS_CAPABILITY]->(b:AgentBoundCapability {resource:edge.to})
-CREATE (a)-[:MAY_FLOW_TO {proposed_handoff: a.agent <> b.agent}]->(b)
+CREATE (a)-[:MAY_FLOW_TO {proposed_handoff: $mode="proposed" AND a.agent <> b.agent, registered_handoff: $mode="registered" AND a.kind="transfer"}]->(b)
 `
 
 func runRiskGraph(args []string, out io.Writer) error {
@@ -170,16 +198,21 @@ func runRiskGraph(args []string, out io.Writer) error {
 		args = args[1:]
 	}
 	if len(args) != 1 {
-		return errors.New("usage: agentbound graph [--local] profile.json | graph diff before.json after.json")
+		return errors.New("usage: agentbound graph [--local] profile.json|--registered | graph diff before.json after.json")
 	}
-	file, err := os.Open(args[0])
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	profile, err := readGraphProfile(file)
-	if err != nil {
-		return err
+	var profile graphProfile
+	if args[0] == "--registered" {
+		profile.Agent = "registered"
+	} else {
+		file, err := os.Open(args[0])
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		profile, err = readGraphProfile(file)
+		if err != nil {
+			return err
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -199,7 +232,7 @@ func analyzeRiskGraph(ctx context.Context, db graphClient, profile graphProfile,
 		return err
 	}
 	if db.endpoint != "" {
-		if _, err = db.query(ctx, writeGraph, map[string]any{"id": report.Snapshot, "agent": profile.Agent, "revision": report.Revision, "truncated": report.Truncated, "nodes": report.Nodes, "edges": report.Edges}); err != nil {
+		if _, err = db.query(ctx, writeGraph, map[string]any{"id": report.Snapshot, "agent": report.Agent, "mode": report.Mode, "findings": report.Findings, "revision": report.Revision, "truncated": report.Truncated, "nodes": report.Nodes, "edges": report.Edges}); err != nil {
 			return err
 		}
 	}

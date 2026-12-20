@@ -147,6 +147,26 @@ func TestAuditLedger(t *testing.T) {
 	if err != nil || head.Sequence != prior.Sequence+3 {
 		t.Fatalf("head=%+v err=%v", head, err)
 	}
+	path := t.TempDir() + "/ledger"
+	if e := store.archive(ctx, path, head); e != nil {
+		t.Fatal(e)
+	}
+	data, _ := os.ReadFile(path)
+	lines := bytes.Split(data, []byte("\n"))
+	for _, bad := range [][]byte{data[:len(data)/2], bytes.Join(lines[1:], []byte("\n")), bytes.Replace(data, []byte("Hash"), []byte("Gone"), 1)} {
+		if err := os.WriteFile(path, bad, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := readArchive(path, head, ""); err == nil {
+			t.Fatal("accepted incomplete archive")
+		}
+	}
+	if _, err := store.db.ExecContext(ctx, "UPDATE agentbound_facts SET facts='{}'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.verify(ctx, &head); err == nil {
+		t.Fatal("accepted changed facts")
+	}
 	// Rewriting an entire valid suffix still fails against an external checkpoint.
 	if _, err := store.db.ExecContext(ctx, `DELETE FROM agentbound_audit_events WHERE sequence=$1`, head.Sequence); err != nil {
 		t.Fatal(err)

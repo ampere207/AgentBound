@@ -69,6 +69,15 @@ func TestManagedInfluence(t *testing.T) {
 		if json.Unmarshal(w.Body.Bytes(), &d) != nil || w.Code != want {
 			t.Fatalf("%s %d %s", tool, w.Code, d.Reason)
 		}
+		if tool == "flow_deliver" && (d.Reason == "flow_confidentiality" || d.Reason == "flow_integrity" || want == 200) {
+			var raw, protected []byte
+			var ev auditEvent
+			var v evidence
+			err = audit.db.QueryRowContext(ctx, "SELECT event,facts FROM agentbound_audit_events JOIN agentbound_facts USING(sequence) WHERE request_id=$1 ORDER BY sequence DESC LIMIT 1", w.Header().Get("X-AgentBound-Request-ID")).Scan(&raw, &protected)
+			if err != nil || json.Unmarshal(raw, &ev) != nil || json.Unmarshal(protected, &v) != nil || !reconstruct(ctx, ev, &v).Matches {
+				t.Fatal("historical flow decision", d.Reason, err)
+			}
+		}
 		return d
 	}
 	clean := invoke("flow_read", arguments{Resource: "fixture/public"}, 200)

@@ -36,3 +36,7 @@ Network tests verify the Compose agent network cannot resolve and connect to the
 Managed influence accumulates conservatively within an issuer, tenant, user, agent, task and session. Reissuing a token does not reset the decision head. The issuer and context collector must prevent clients from starting a fresh attested session to conceal prior influence. Expired or incomplete chains fail closed. The isolated synthetic fixture profile has no such assurance.
 
 Named operator credentials require independent provisioning with canonical principal names. A policy publisher can change grants and release rules and is a trusted administrator. Keep review authority and signing keys separate. Distinct accounts for one human require identity-provider enforcement. Never grant write privileges to an integration that cannot enforce the specified version preconditions.
+
+## Historical evidence
+
+Treat graph paths as modeled potential. Establish execution using the linked trace and independent receiver evidence. A ledger writer could omit or misstate facts before checkpointing. Independent checkpoint custody protects against later history changes. The protected archive includes security-sensitive configuration and approved arguments. Limit its readers, encrypt storage and keep checkpoints separate. Replay uses captured authority and rule inputs, so it cannot independently establish that a historical issuer or provider told the truth.
