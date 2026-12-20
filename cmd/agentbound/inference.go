@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -124,7 +126,14 @@ func (m *inference) run(ctx context.Context, f *flowRuntime, c delegation, args 
 	if strings.TrimSpace(args.Task) == "" {
 		return nil, errFlowInput
 	}
-	if len(args.Inputs) == 0 {
+	if h := sessionHistory(ctx); h != nil {
+		hash := sha256.Sum256([]byte(args.Task))
+		if hex.EncodeToString(hash[:]) != c.PublicTask {
+			data.secrecy = max(data.secrecy, confidential)
+			data.integrity = untrusted
+		}
+	}
+	if len(args.Inputs) == 0 && data.expires.IsZero() {
 		data.expires = time.Unix(c.ExpiresAt, 0)
 	}
 	data.provenance = append(data.provenance, "agent/task")
@@ -158,7 +167,15 @@ func (m *inference) run(ctx context.Context, f *flowRuntime, c delegation, args 
 		if !time.Now().Before(data.expires) || time.Now().Unix() >= c.ExpiresAt {
 			return nil, errProvenance
 		}
+		if data.secrecy > m.clearance {
+			return nil, errProvenance
+		}
 		msg, err := m.complete(ctx, history, resources)
+		if h := sessionHistory(ctx); h != nil && err == nil {
+			h.Turns = append(h.Turns, h.store.fingerprint("inference-turn", []byte(digestOf([]any{turn, m.model, msg}))))
+			data.integrity = untrusted
+			h.observe(h.Turns[len(h.Turns)-1], data)
+		}
 		if err != nil {
 			return nil, err
 		}

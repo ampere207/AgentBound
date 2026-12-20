@@ -18,6 +18,9 @@ type agentInvocation struct {
 	invoke     http.Handler
 }
 type invocationKey struct{}
+type nestedKey struct{}
+
+func isNested(ctx context.Context) bool { return ctx.Value(nestedKey{}) == true }
 
 func (a *agentInvocation) readProposal(scope capability, clearance confidentiality) (proposal, bool) {
 	p := proposal{Tool: scope.Tool, Arguments: arguments{Resource: scope.Resource}}
@@ -52,7 +55,7 @@ func (a *agentInvocation) invokeRead(ctx context.Context, p proposal) (string, e
 	if err != nil {
 		return "", errFlowInput
 	}
-	req := a.request.Clone(ctx)
+	req := a.request.Clone(context.WithValue(ctx, nestedKey{}, true))
 	req.Body = io.NopCloser(bytes.NewReader(raw))
 	req.ContentLength = int64(len(raw))
 	out := &reviewBuffer{header: http.Header{}, status: 200}

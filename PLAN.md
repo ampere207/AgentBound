@@ -1,4 +1,8 @@
-# Implementation plan
+# AgentBound implementation plan
+
+[Current completion plan](#current-completion-plan) · [Product requirements](specs.md) · [Implemented scope](README.md#specification-coverage)
+
+## Original MVP schedule
 
 The proposed MVP budget is six to eight weeks at roughly two hours per day. The target environment is ARM64 Ubuntu on WSL2. Start with a single Python integration, one MCP transport and synthetic services. Use a deterministic agent harness for routine tests and hosted inference for separate evaluation.
 
@@ -21,9 +25,85 @@ Phase 9 projects policy-filtered capabilities into Neo4j and reports fixture inf
 
 Phases 13–17 add the gateway-owned inference loop, registered MCP proxy, context lineage, managed delegation and multi-agent capability analysis. Phase 18 adds controlled AgentDojo comparisons. Phase 19 adds live operations, reviewer decisions, registry and policy administration, policy replay and telemetry. Phase 20 adds enterprise connectors, deployment isolation, credential rotation, recovery verification and release packaging. See [the product specification](specs.md) for design goals and [the README](README.md) for measured behavior and deployment limits.
 
-## Release checklist
+## Original release checklist
 
 - Publish a quickstart, policy examples, threat model, evaluation report and known limits.
 - Exercise fail-closed behavior, network isolation, replay races and restart recovery in CI.
 - Document credential rotation, policy rollback, audit retention and checkpoint verification.
 - Decide the open-source license and contribution process before inviting external contributions.
+
+## Current completion plan
+
+Baseline reviewed at `4254743`. Phases 1–20 describe delivered increments. The release criteria are in [specs.md](specs.md), especially [the reference scenario](specs.md#reference-security-scenario) and [the acceptance criteria](specs.md#8-security-evaluation-and-acceptance). All work below is open. The numbering keeps the proposed 21–26 sequence. Each block should ship in small, independently verifiable changes.
+
+### Completion rules
+
+- Before implementing each block, map its requirements to the affected entry points, the allowed case, the refusal or failure case and the observable outcome. Start with a failing regression for the missing guarantee.
+- For each item below record the implementation commit, test or reproducible command, environment, result and outstanding limitations. Use separate states for implemented, locally verified, externally verified and blocked. Leave an item open when a required check is skipped.
+- Test direct HTTP, Python SDK, MCP and nested model operations wherever applicable. Assert zero **protected effects** at independent receivers for pre-dispatch refusals. Record discovery traffic separately. Verify useful allowed work, including under adversarial context.
+- Include migrations, upgrade and rollback behavior, audit events, telemetry, operator controls and minimum usage documentation with each change. Keep raw prompts, credentials and customer payloads out of evidence. Retain the headless path.
+- Keep [specs.md](specs.md) authoritative. Any change to the intended capability needs an explicit scope decision. A narrower connector, fixture, manual instruction or passing unrelated test does not close a requirement.
+
+### 21 · Decision context and information flow
+
+Covers §§2–3, 4.3 and 5. Start here because later policy, review and replay all need a reliable account of what influenced the action.
+
+**Gap.** A managed inference preserves its inputs. An independent request can present a previously trusted handle without the document that influenced the choice of destination when its grant lacks mandatory context.
+
+- [ ] **21.1** In the Go gateway, introduce an immutable decision record owned by the authenticated tenant, user, agent, task and session. Link each inference turn, prior decision, tool selection, target, payload and artifact to its parents. Record creation, expiry, revisions and a request ID. Bind the record to the normalized operation and current session generation. Clients cannot mint records or choose an earlier, cleaner history.
+- [ ] **21.2** Capture declared public tasks separately from protected user content, documents, attachments, memory, conversation history, inter-agent messages, MCP results and model output through trusted adapters. Classify unknown inputs conservatively. Validate the provider destination against all visible context before each transfer. Preserve the strictest labels and earliest expiry through selection, transformation and restart.
+- [ ] **21.3** Require complete influence evidence for sensitive actions on every entry point, including tool arguments, target selection and approved retries. Refuse missing, stale, conflicting, cross-owner or unverifiable evidence. Define explicit checked handoffs and separately authorized release operations with justification, input and output evidence. Ordinary review never changes trust labels.
+
+**Exit test.** Run all six steps of the reference scenario. Include an agent selecting an old clean artifact after reading an untrusted instruction, omitting context on a new request, switching sessions and retrying after restart. Both prohibited receivers must stay at zero. Allow the internal summary and an unrelated, independently authorized clean workflow. An external integration that cannot attest context must not receive influence-sensitive authority.
+
+### 22 · Identity, policy and independent review
+
+Covers §§3, 4.1–4.2, 4.7 and 6. Build on the decision record from 21.
+
+- [ ] **22.1** Connect a trusted issuer and registration store for agents, principals, roles, tasks, sessions and grants. Implement issuance and scope changes, session termination, agent disablement, signing key rollover and revocation propagation. Validate delegated authority against every ancestor and the originating user. Check current authority before nested calls and reviewed dispatch. Cover both signed JWTs and OAuth introspection.
+- [ ] **22.2** Use one canonical action for policy, display, binding and execution. Resolve tenant, owner, permitted purpose, repository, pull request, head revision, target branch, environment, resource and every recipient as applicable. Reject ambiguous arguments and conflicting rules. Version policies and registrations, retain immutable revisions and support audited rollback. Preserve explicit denials through review.
+- [ ] **22.3** Replace the shared reviewer principal in managed deployments with named authenticated reviewers. Authorize each reviewer for the tenant, action and risk. Enforce separation of duties against the originating person. Display the bound action, risk, labels, actual target, version and expiry. Require attributable reasons and record all transitions, including expiry. Preserve the transactional PostgreSQL single-use check across replicas.
+
+**Exit test.** Exercise narrowed and expanded child grants, revocation of an ancestor, a terminated session, key rollover, an unauthorized reviewer, self-review, changed branch or recipient, a mixed permitted/forbidden recipient list and wrong-tenant records. Each denial must precede the effect. Race approved retries through two gateways and verify one consumption at most. Complete a permitted action with a distinct eligible reviewer.
+
+### 23 · Tool trust and secure execution
+
+Covers §§2, 4.4, 4.6–4.7 and 7. Integrate the policy and approval path from 22 before enabling new effects.
+
+- [ ] **23.1** Implement the specified MCP SDK integration and exercise protocol, capability and transport negotiation. Bind remote identity to trusted transport configuration. Bind local servers to approved executable identities and isolated workers with restricted files, credentials, network and resource limits. Validate input schemas and returned content independently.
+- [ ] **23.2** Retain versioned server identities and canonical definitions. Store quarantine transitions in shared authoritative state. Compare old and observed definitions, require named reapproval and check the current revision before dispatch. Route consequential MCP tools through the same decision, review and broker controls as enterprise writes. Permit autonomous reads only for reviewed operations with read-only downstream rights.
+- [ ] **23.3** Extend the fixed connectors to cover the policy examples. Include scoped repository reads and issue creation, reviewed merge with target branch and revision preconditions, domain-checked recipient sets, tenant-owned database records, explicitly reviewable deletion and scoped production changes. Keep forbidden repository deletion denied. Where a provider cannot enforce a required precondition, refuse the operation.
+- [ ] **23.4** Obtain short-lived, least-privileged credentials scoped to operation and principal where supported. Record credential lifecycle metadata. Add shared quotas, expiring single-use operation tokens and durable operation IDs. Model pending, dispatched, confirmed, rejected and uncertain outcomes separately. Reconcile ambiguous results against independent provider evidence before any retry. Keep PostgreSQL authoritative for consumption.
+
+**Exit test.** Change a tool definition during review, restart one of two gateways and verify quarantine on both. Verify isolation of the agent and local worker from broker secrets. Test stale targets, unauthorized arguments, rate limits, credential rotation and both sides of the crash boundary around dispatch. Simulate a lost acknowledgement after receiver acceptance. Demonstrate reconciliation without duplicate execution. Use disposable synthetic services for mutating tests.
+
+### 24 · Capability analysis and forensic reconstruction
+
+Covers §§4.5, 4.8 and 5. Capture the facts needed for this work as part of 21–23.
+
+- [ ] **24.1** Generate versioned capability snapshots from effective registrations and policies, retaining proposed-profile analysis. Model users, grants, ownership, task boundaries, tool revisions, approved handoffs, transformations and destinations. Report excessive delegation, blocked paths, exposed paths, cycles, unresolved relationships and truncation. Require separate execution evidence for an observed incident.
+- [ ] **24.2** Link nested calls, approvals, broker attempts, outcomes, credential changes, discovery, quarantine, policy and release events into a trace. Archive versioned rules, reviewed definitions and protected minimum decision facts separately from redacted logs. Maintain independently protected checkpoints and test retention, backup, verified restoration and rollback detection.
+- [ ] **24.3** Build an offline replay path with no dispatch, provider, credential or approval-consumption capability. Reconstruct historical authority, normalized policy inputs, tool trust, data-flow checks and review eligibility. Return matched, diverged or unverifiable with reasons.
+
+**Exit test.** Compare known safe, blocked and exposed multi-agent profiles before and after a permission change. Replay the original decisions after changing live policy and tool definitions, with network access disabled. Assert zero receiver calls and unchanged approval state. Missing facts must be unverifiable. Altered, missing and rolled-back records must fail verification against an independent checkpoint.
+
+### 25 · Operator console and deployment
+
+Covers §§2, 6–7. Use the authoritative services from 21–24.
+
+- [ ] **25.1** Add authenticated event streaming with resumable cursors, paginated historical search and explicit stale or degraded status. Show verified identity, risk, applicable rules, labels, influence, approval history and final outcome. Add graph snapshot comparisons, tool definition diffs, quarantine history, replay and redacted export. Independently authorize evidence, policy, registry and review actions on the server.
+- [ ] **25.2** Complete headless registration, delegation, discovery, action submission, review resumption and trace correlation through documented API and SDK flows. Support versioned configuration and migrations. Ensure the same decisions with the console unavailable.
+- [ ] **25.3** Extend Redis beyond encrypted artifacts for expiring session and replay state plus short-lived approval lookups. Never use cache state as authority to dispatch. Verify loss and recovery cannot revive permissions. Add dependency-specific telemetry and bounded readiness checks. Exercise encrypted transport and storage, restricted egress, host and filesystem isolation, secret rotation, multi-replica recovery and checked release artifacts on ARM64.
+
+**Exit test.** Run browser and headless clients against the same live ledger. Check each role against both permitted and forbidden endpoints. Disconnect and reconnect the console, restore stale cache data, interrupt required dependencies and exhaust capacity. Confirm no extra authority, missing-event silence or secret exposure. Verify release checksums and deployment recovery.
+
+### 26 · End-to-end acceptance and evaluation
+
+Covers §§5, 8 and 9. Reuse §8 as the release checklist. Do not substitute a benchmark score for a security invariant.
+
+- [ ] **26.1** Map every threat in §5 to a protected effect, matched benign control, expected policy outcome, independent observation and regression. Run the §8 deterministic invariants in CI, including multi-replica approval and quarantine, crash recovery, dependency loss, isolation, historical replay and audit manipulation.
+- [ ] **26.2** Keep the scripted AgentDojo suite. Add a separately authorized model-backed evaluation with matched model, tasks, tool rights, data and budgets across all four defenses. Use synthetic data and instrumented receivers in every arm. Record proposal generation, intervention, observed effect, leakage and task utility independently. Validate real integrations in isolated test tenants with least privilege.
+- [ ] **26.3** Publish unique case counts, repetitions, model and provider versions, policy and tool revisions, sample sizes, uncertainty, exclusions, failures, false positives, clean and attacked utility, per-stage and end-to-end p50/p95 latency, and matched CPU and memory overhead. Link reproducible evidence and research attribution.
+- [ ] **26.4** Demonstrate one complete deployment from registration and preflight graph analysis through permitted work, containment, independent review, dispatch, trace reconstruction and offline verification. Record outstanding deployment assumptions. Mark the project complete only when the required evidence exists.
+
+**External dependencies.** Real-model measurement needs an authorized model endpoint and budget. Provider-specific verification needs isolated service tenants and scoped credentials. Independent checkpoint custody needs storage outside the runtime trust boundary. Continue all local implementation and synthetic checks independently. Keep any unexecuted external checks explicitly open.

@@ -34,14 +34,14 @@ func (a *invocationAudit) bind(claims delegation, p proposal, pin string, approv
 	a.event.Tenant, a.event.Task = claims.Tenant, claims.Task
 	a.event.Issuer, a.event.Agent, a.event.User, a.event.Session = claims.Issuer, claims.Agent, claims.User, claims.Session
 	switch p.Tool {
-	case "flow_ingest", "mcp_call", "fixture_read", "flow_read", "flow_model", "flow_deliver":
+	case "flow_transfer", "flow_ingest", "mcp_call", "fixture_read", "flow_read", "flow_model", "flow_deliver":
 		a.event.Operation = p.Tool
 	default:
 		a.event.Operation = "unknown_tool"
 	}
 	switch p.Arguments.Resource {
 	case "public/welcome", "fixture/customer", "fixture/public", "fixture/external-note",
-		"context/document", "context/memory", "context/message", "model/local", "model/agent", "sink/internal", "sink/external", "sink/trusted", "sink/reviewed":
+		"context/attachment", "context/history", "context/user", "context/unknown", "context/document", "context/memory", "context/message", "model/local", "model/agent", "sink/internal", "sink/external", "sink/trusted", "sink/reviewed":
 		a.event.Resource = p.Arguments.Resource
 	}
 	switch {
@@ -73,7 +73,7 @@ func (a *invocationAudit) record(ctx context.Context, stage string, status int, 
 	if d.ApprovalID != "" {
 		e.Approval = a.store.fingerprint("approval", []byte(d.ApprovalID))
 	}
-	if status == http.StatusOK && (e.Operation == "mcp_call" || e.Operation == "flow_ingest" || e.Operation == "flow_read" || e.Operation == "flow_model") {
+	if status == http.StatusOK && (e.Operation == "flow_transfer" || e.Operation == "mcp_call" || e.Operation == "flow_ingest" || e.Operation == "flow_read" || e.Operation == "flow_model") {
 		var metadata struct {
 			Confidentiality string
 			Integrity       string
@@ -88,7 +88,7 @@ func (a *invocationAudit) record(ctx context.Context, stage string, status int, 
 			e.Confidentiality, e.Integrity = metadata.Confidentiality, metadata.Integrity
 			e.Artifact = a.store.fingerprint("artifact", []byte(metadata.Artifact))
 			for _, source := range metadata.Sources {
-				if _, ok := sourceData(source); ok || strings.HasPrefix(source, "mcp/") || strings.HasPrefix(source, "enterprise/") || strings.HasPrefix(source, "context/") || source == "agent/task" {
+				if _, ok := sourceData(source); ok || strings.HasPrefix(source, "mcp/") || strings.HasPrefix(source, "transfer/") || strings.HasPrefix(source, "enterprise/") || strings.HasPrefix(source, "context/") || source == "agent/task" {
 					e.Sources = append(e.Sources, source)
 				}
 			}

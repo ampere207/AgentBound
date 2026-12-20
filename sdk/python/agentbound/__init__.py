@@ -106,7 +106,7 @@ class AgentBoundClient:
 
     def ingest(self, text: str, *, source: str = "document") -> dict:
         """Store a retrieved document, memory entry or message as a protected input."""
-        if source not in ("document", "memory", "message"):
+        if source not in ("document", "memory", "message", "attachment", "history", "user", "unknown"):
             raise ValueError("unknown context source")
         return self.invoke("flow_ingest", {"resource": "context/" + source, "task": text})
 

@@ -47,6 +47,7 @@ type storedFlowData struct {
 }
 
 type flowRuntime struct {
+	accessPath string
 	connectors connectors
 	inference  *inference
 	artifacts  artifactStore
@@ -118,6 +119,8 @@ func (f *flowRuntime) execute(ctx context.Context, claims delegation, p proposal
 	args := p.Arguments
 	now := time.Now()
 	switch p.Tool {
+	case "flow_transfer":
+		return f.transfer(ctx, claims, p)
 	case "flow_ingest":
 		return f.ingest(ctx, claims, args)
 	case "flow_read":
@@ -215,6 +218,10 @@ func sinkLimits(resource string) (confidentiality, integrity, bool) {
 }
 
 func (f *flowRuntime) store(ctx context.Context, owner flowOwner, now time.Time, expiry int64, data flowData) (json.RawMessage, error) {
+	h := sessionHistory(ctx)
+	if err := h.join(&data); err != nil {
+		return nil, err
+	}
 	expires := time.Unix(expiry, 0)
 	if limit := now.Add(flowTTL); limit.Before(expires) {
 		expires = limit
@@ -238,6 +245,7 @@ func (f *flowRuntime) store(ctx context.Context, owner flowOwner, now time.Time,
 	if err := f.artifacts.put(ctx, id, storedFlowData{data: data, owner: owner}); err != nil {
 		return nil, err
 	}
+	h.observe(id, data)
 	return json.Marshal(map[string]any{
 		"artifact": id, "parents": data.parents, "revision": data.revision, "provenance": data.provenance,
 		"confidentiality": [...]string{"public", "internal", "confidential", "restricted"}[data.secrecy],
@@ -280,5 +288,8 @@ func (f *flowRuntime) resolve(ctx context.Context, owner flowOwner, ids []string
 	}
 	slices.Sort(combined.provenance)
 	combined.provenance = slices.Compact(combined.provenance)
+	if err := sessionHistory(ctx).join(&combined); err != nil {
+		return flowData{}, nil, err
+	}
 	return combined, texts, nil
 }

@@ -6,6 +6,9 @@ decision := {"effect": "deny", "reason": "session_mismatch"} if {
 	input.session != input.delegation.sid
 } else := {"effect": "deny", "reason": "outside_delegated_scope"} if {
 	not in_scope
+} else := {"effect":"allow","reason":"checked_transfer"} if {
+ input.managed
+ input.proposal.tool == "flow_transfer"
 } else := {"effect": "allow", "reason": "enterprise_read"} if {
  input.connector == "read"
  input.proposal.tool == "flow_read"
@@ -25,7 +28,7 @@ decision := {"effect": "deny", "reason": "session_mismatch"} if {
 }
 
 flow_resources := {
-	"flow_ingest":{"context/document","context/memory","context/message"},
+	"flow_ingest":{"context/attachment","context/history","context/user","context/unknown","context/document","context/memory","context/message"},
  "flow_read": {"fixture/customer", "fixture/public", "fixture/external-note"},
 	"flow_model": {"model/local","model/agent"},
 	"flow_deliver": {"sink/internal", "sink/external", "sink/trusted"},

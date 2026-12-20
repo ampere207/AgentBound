@@ -3,6 +3,7 @@ import base64
 import hmac
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import os
 from pathlib import Path
 import secrets
 import socket
@@ -82,6 +83,7 @@ def check(binary, folder, port):
                AGENTBOUND_MODEL_URL=f"http://127.0.0.1:{port}/chat",
                AGENTBOUND_MODEL_TOKEN="synthetic-provider", AGENTBOUND_MODEL_NAME="synthetic",
                AGENTBOUND_MODEL_CLEARANCE="confidential",
+               AGENTBOUND_AUDIT_DATABASE_URL=os.environ["AGENTBOUND_TEST_APPROVAL_DATABASE_URL"],
                AGENTBOUND_ACCESS_POLICY="examples/access.json")
     gateway = subprocess.Popen([binary], env=env)
     try:

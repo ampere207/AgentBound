@@ -21,6 +21,9 @@ type capability struct {
 }
 
 type delegation struct {
+	Attested   bool   `json:"attested,omitempty"`
+	PublicTask string `json:"public_task_sha256,omitempty"`
+
 	Tenant    string       `json:"tenant,omitempty"`
 	Task      string       `json:"task,omitempty"`
 	ID        string       `json:"jti,omitempty"`

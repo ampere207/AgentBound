@@ -13,7 +13,7 @@ import (
 //go:embed policy.rego
 var policyModule string
 
-const policyRevision = "agent-v10"
+const policyRevision = "agent-v11"
 
 type policy struct {
 	connectors connectors
@@ -51,7 +51,7 @@ func (p policy) evaluate(ctx context.Context, claims delegation, session string,
 		}
 	}
 	results, err := p.query.Eval(ctx, rego.EvalInput(map[string]any{
-		"connector": mode, "delegation": claims,
+		"managed": p.accessPath != "", "connector": mode, "delegation": claims,
 		"session":  session,
 		"proposal": request,
 	}))

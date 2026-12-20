@@ -84,11 +84,12 @@ type permission struct {
 	Arguments map[string][]any `json:"arguments,omitempty"`
 }
 type accessPolicy struct {
-	Bindings []binding               `json:"bindings"`
-	Roles    map[string][]permission `json:"roles"`
-	Revoked  []string                `json:"revoked_tokens"`
-	Sessions []string                `json:"revoked_sessions"`
-	revision string
+	Transfers map[string]transferRule `json:"transfers,omitempty"`
+	Bindings  []binding               `json:"bindings"`
+	Roles     map[string][]permission `json:"roles"`
+	Revoked   []string                `json:"revoked_tokens"`
+	Sessions  []string                `json:"revoked_sessions"`
+	revision  string
 }
 
 var errAccess = errors.New("invalid access policy")
@@ -101,6 +102,11 @@ func readAccess(path string) (*accessPolicy, error) {
 	var a accessPolicy
 	if e != nil || len(b) > 1<<20 || strictDecode(b, &a) != nil || len(a.Bindings) == 0 || len(a.Roles) == 0 {
 		return nil, errAccess
+	}
+	for name, t := range a.Transfers {
+		if !profileName.MatchString(name) || !t.valid() {
+			return nil, errAccess
+		}
 	}
 	for _, bind := range a.Bindings {
 		if bind.Tenant == "" || bind.User == "" || bind.Agent == "" || len(bind.Roles) == 0 {

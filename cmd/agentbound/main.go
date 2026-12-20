@@ -48,7 +48,13 @@ func invokeTool(auth verifier, rules policy, approvals *approvalService, audit *
 			write(http.StatusServiceUnavailable, decision{Decision: "deny", Reason: "audit_unavailable"})
 			return
 		}
+		var owned *history
 		respond := func(status int, d decision) {
+			if owned != nil && owned.finish(a.event.RequestID) != nil {
+				write(503, decision{Decision: "deny", Reason: "history_unavailable"})
+				return
+			}
+
 			if !a.record(r.Context(), "outcome", status, d) {
 				write(http.StatusServiceUnavailable, decision{Decision: "deny", Reason: "audit_outcome_unavailable"})
 				return
@@ -113,9 +119,42 @@ func invokeTool(auth verifier, rules policy, approvals *approvalService, audit *
 			respond(http.StatusServiceUnavailable, decision{Decision: "deny", Reason: "policy_unavailable", PolicyRevision: policyRevision})
 			return
 		}
+		if evaluated.Decision != "deny" && rules.accessPath != "" {
+			h := sessionHistory(ctx)
+			if h != nil {
+				if h.Owner != ownerKey(claims) {
+					respond(403, decision{Decision: "deny", Reason: "owner_changed"})
+					return
+				}
+			} else if a != nil {
+				h, err = beginHistory(ctx, a, claims, evaluated)
+				if err != nil {
+					respond(403, decision{Decision: "deny", Reason: "history_unavailable"})
+					return
+				}
+				owned = h
+				ctx = context.WithValue(ctx, historyKey{}, h)
+			}
+			if h != nil {
+				a.event.Generation = h.Generation
+				a.event.Previous = h.Head
+				if owned == nil {
+					a.event.Parent = h.Root
+				}
+			}
+			sensitive := p.Tool == "flow_deliver" && p.Arguments.Resource != "sink/internal" || p.Tool == "flow_transfer" || evaluated.Decision == "require_approval"
+			if sensitive && (h == nil || !claims.Attested) {
+				respond(403, decision{Decision: "deny", Reason: "unattested_decision"})
+				return
+			}
+			if h != nil && (p.Tool == "mcp_call" || p.Tool == "fixture_read") && (h.Level > public || h.Trust < trusted) && !isNested(ctx) {
+				respond(403, decision{Decision: "deny", Reason: "unverified_tool_selection"})
+				return
+			}
+		}
 		attempt := func() bool {
 			if !a.record(r.Context(), "attempt", 0, evaluated) {
-				write(http.StatusServiceUnavailable, decision{Decision: "deny", Reason: "audit_unavailable"})
+				respond(http.StatusServiceUnavailable, decision{Decision: "deny", Reason: "audit_unavailable"})
 				return false
 			}
 			return true
@@ -354,6 +393,7 @@ func main() {
 	}
 	auth := verifier{issuer: issuer, key: key, remote: remote}
 	flows := newFlowRuntime()
+	flows.accessPath = rules.accessPath
 	flows.connectors = rules.connectors
 	var sharedArtifacts *redisArtifacts
 	if address := os.Getenv("AGENTBOUND_ARTIFACT_REDIS_URL"); address != "" {
@@ -423,6 +463,9 @@ func main() {
 	proxy, err := loadProxy(os.Getenv("AGENTBOUND_MCP_REGISTRY"))
 	if err != nil {
 		log.Fatal(err)
+	}
+	if (proxy != nil || flows.inference != nil || rules.accessPath != "") && (audit == nil || rules.accessPath == "") {
+		log.Fatal("managed tools and inference require access policy and audit PostgreSQL")
 	}
 	invoke := invokeTool(auth, rules, approvals, audit, registry.pin, func(ctx context.Context, claims delegation, p proposal) (json.RawMessage, error) {
 		if len(claims.Context) > 0 && (p.Tool == "mcp_call" || p.Tool == "fixture_read") {

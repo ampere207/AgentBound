@@ -14,7 +14,7 @@ func (f *flowRuntime) ingest(ctx context.Context, c delegation, args arguments) 
 		return nil, errFlowInput
 	}
 	switch args.Resource {
-	case "context/document", "context/memory", "context/message":
+	case "context/attachment", "context/history", "context/user", "context/unknown", "context/document", "context/memory", "context/message":
 	default:
 		return nil, errFlowInput
 	}

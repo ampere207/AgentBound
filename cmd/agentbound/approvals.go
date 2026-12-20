@@ -20,6 +20,7 @@ import (
 const approvalLifetime = 2 * time.Minute
 
 type approvalBinding struct {
+	Influence           string   `json:"influence,omitempty"`
 	PublicContentSHA256 string   `json:"public_content_sha256,omitempty"`
 	Kind                string   `json:"kind,omitempty"`
 	Recipient           string   `json:"recipient,omitempty"`
@@ -189,6 +190,9 @@ func (s *approvalService) invoke(ctx context.Context, claims delegation, p propo
 		Issuer: claims.Issuer, Agent: claims.Agent, User: claims.User, Session: claims.Session,
 		Proposal: p, Sources: data.provenance, Confidentiality: [...]string{"public", "internal", "confidential", "restricted"}[data.secrecy], Integrity: "trusted",
 		PolicyRevision: d.PolicyRevision,
+	}
+	if h := sessionHistory(ctx); h != nil {
+		binding.Influence = h.Evidence
 	}
 	if c != nil {
 		content := sha256.Sum256([]byte(data.text))
