@@ -84,6 +84,7 @@ type permission struct {
 	Arguments map[string][]any `json:"arguments,omitempty"`
 }
 type accessPolicy struct {
+	Version   int                     `json:"version,omitempty"`
 	Grants    map[string]delegation   `json:"grants,omitempty"`
 	Disabled  []string                `json:"disabled_agents,omitempty"`
 	Transfers map[string]transferRule `json:"transfers,omitempty"`
@@ -102,7 +103,7 @@ func readAccess(path string) (*accessPolicy, error) {
 	}
 	b, e := os.ReadFile(path)
 	var a accessPolicy
-	if e != nil || len(b) > 1<<20 || strictDecode(b, &a) != nil || len(a.Bindings) == 0 || len(a.Roles) == 0 {
+	if e != nil || len(b) > 1<<20 || strictDecode(b, &a) != nil || (a.Version != 0 && a.Version != 1) || len(a.Bindings) == 0 || len(a.Roles) == 0 {
 		return nil, errAccess
 	}
 	for name, t := range a.Transfers {

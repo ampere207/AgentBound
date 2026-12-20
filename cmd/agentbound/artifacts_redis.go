@@ -144,3 +144,33 @@ func (s *redisArtifacts) get(ctx context.Context, ids []string) ([]storedFlowDat
 	}
 	return result, nil
 }
+
+// Cache only authenticated metadata. A hit may reject stale work early.
+// PostgreSQL must still reserve each session and consume every approval.
+func (s *redisArtifacts) hint(ctx context.Context, kind, id string, value any, ttl time.Duration) {
+	if s == nil || ttl <= 0 {
+		return
+	}
+	key := "agentbound:v1:" + kind + ":" + digestOf(id)
+	b, e := json.Marshal(value)
+	if e != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	_ = s.client.Set(ctx, key, s.cipher.Seal(nil, nil, b, []byte(key)), ttl).Err()
+}
+func (s *redisArtifacts) lookup(ctx context.Context, kind, id string, value any) bool {
+	if s == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	key := "agentbound:v1:" + kind + ":" + digestOf(id)
+	b, e := s.client.Get(ctx, key).Bytes()
+	if e != nil {
+		return false
+	}
+	raw, e := s.cipher.Open(nil, nil, b, []byte(key))
+	return e == nil && json.Unmarshal(raw, value) == nil
+}

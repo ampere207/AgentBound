@@ -24,6 +24,7 @@ type reviewProof struct {
 	Binding                        *approvalBinding
 }
 type evidence struct {
+	OperationID        string
 	RequestID          string
 	Issuer             string
 	RedactedParams     bool

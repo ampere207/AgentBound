@@ -102,6 +102,9 @@ func invokeTool(auth verifier, rules policy, approvals *approvalService, audit *
 				v.Pin = server.Pins[name]
 				v.Write = server.isWrite(name)
 			}
+			if len(approvalIDs) == 1 && isHexSize(approvalIDs[0], 16) {
+				v.OperationID = approvalIDs[0]
+			}
 			a.facts = v
 			ctx = context.WithValue(ctx, replayKey{}, v)
 		}
@@ -481,6 +484,7 @@ func main() {
 			log.Fatal(err)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		audit.cache = sharedArtifacts
 		err = audit.init(ctx)
 		cancel()
 		if err != nil {
@@ -504,19 +508,19 @@ func main() {
 				log.Fatal("connector writes require approvals")
 			}
 		}
-		checks = append(checks, rules.connectors.ready)
+		checks = append(checks, dependency("credentials", rules.connectors.ready))
 	}
 	if rules.accessPath != "" {
-		checks = append(checks, func(context.Context) error { _, e := readAccess(rules.accessPath); return e })
+		checks = append(checks, dependency("policy", func(context.Context) error { _, e := readAccess(rules.accessPath); return e }))
 	}
 	if sharedArtifacts != nil {
-		checks = append(checks, sharedArtifacts.ping)
+		checks = append(checks, dependency("redis", sharedArtifacts.ping))
 	}
 	if approvals != nil {
-		checks = append(checks, approvals.store.db.PingContext)
+		checks = append(checks, dependency("approvals", approvals.store.db.PingContext))
 	}
 	if audit != nil {
-		checks = append(checks, audit.db.PingContext)
+		checks = append(checks, dependency("audit", audit.db.PingContext))
 	}
 	mux.HandleFunc("GET /readyz", readiness(checks...))
 	if approvals != nil {

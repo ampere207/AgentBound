@@ -31,7 +31,8 @@ type responseStatus struct {
 	status int
 }
 
-func (w *responseStatus) WriteHeader(code int) { w.status = code; w.ResponseWriter.WriteHeader(code) }
+func (w *responseStatus) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+func (w *responseStatus) WriteHeader(code int)        { w.status = code; w.ResponseWriter.WriteHeader(code) }
 
 func telemetry(next http.Handler) (http.Handler, error) {
 	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") == "" {
@@ -68,4 +69,25 @@ func telemetry(next http.Handler) (http.Handler, error) {
 		span.SetAttributes(attrs...)
 		h.Record(ctx, time.Since(start).Seconds(), metric.WithAttributes(attrs...))
 	}), nil
+}
+
+func dependency(name string, check func(context.Context) error) func(context.Context) error {
+	return func(ctx context.Context) error {
+		ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		done := make(chan error, 1)
+		go func() { done <- check(ctx) }()
+		var err error
+		select {
+		case err = <-done:
+		case <-ctx.Done():
+			err = ctx.Err()
+		}
+		h, e := otel.Meter("agentbound").Float64Histogram("agentbound.dependency.duration", metric.WithUnit("s"))
+		if e == nil {
+			h.Record(ctx, time.Since(start).Seconds(), metric.WithAttributes(attribute.String("dependency", name), attribute.Bool("ready", err == nil)))
+		}
+		return err
+	}
 }

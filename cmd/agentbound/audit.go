@@ -16,8 +16,9 @@ import (
 )
 
 type auditStore struct {
-	db  *sql.DB
-	key []byte
+	cache *redisArtifacts
+	db    *sql.DB
+	key   []byte
 }
 
 type auditEvent struct {

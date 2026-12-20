@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 type Event = { request_id: string; at: string; operation: string; decision: string; reason: string; stage: string; agent?: string; resource?: string; status?: number };
 type Snapshot = {
-  role: string; at: string; pending?: number; revision?: string;
+  cursor?: number; ledger?: string; role: string; at: string; pending?: number; revision?: string;
   trend?: {day: string; agents: number; calls: number; denied: number; p50: number; p95: number}[];
   events?: Event[];
   queue?: {id: string; state: string; digest: string; expires_at: string; request: unknown}[];
@@ -28,6 +28,8 @@ function Session({token, disconnect}: {token: string; disconnect: () => void}) {
   const [period, change] = useState("24h");
   const [query, search] = useState("");
   const [filter, select] = useState("");
+  const [history, page] = useState<{events: Event[]; cursor:number; more:boolean; ledger:string}>();
+  const [stale, mark] = useState(false);
   const [message, report] = useState("");
   const [offline, degraded] = useState(false);
   const [tick, refresh] = useState(0);
@@ -51,6 +53,59 @@ function Session({token, disconnect}: {token: string; disconnect: () => void}) {
     return () => { active = false; clearTimeout(timer); };
   }, [token, period, tick]);
 
+  useEffect(() => {
+    if (snapshot?.role !== "observer" || snapshot.cursor === undefined) return;
+    let active = true;
+    let cursor = snapshot.cursor;
+    const controller = new AbortController();
+    async function resume() {
+      while (active) {
+        try {
+          const params = new URLSearchParams({ledger:snapshot?.ledger ?? "", cursor:String(cursor)});
+          const res = await fetch("/v1/ops/stream?"+params,{headers:{Authorization:"Bearer "+token},
+            signal:AbortSignal.any([controller.signal,AbortSignal.timeout(6500)]),redirect:"error",cache:"no-store"});
+          if (!res.ok || !res.body) throw Error();
+          const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+          let buffer = "", frames = 0;
+          while (active) {
+            const {value,done} = await reader.read();
+            if (done) break;
+            buffer += value;
+            const lines = buffer.split("\n");
+            buffer = lines.pop()!;
+            for (const line of lines) {
+              const batch = JSON.parse(line);
+              if (!active) return;
+              if (batch.ledger !== snapshot?.ledger || batch.cursor < cursor) throw Error();
+              frames++;
+              cursor=batch.cursor;
+              mark(false);
+              set(old => old && (old.cursor ?? 0)<batch.cursor ?
+                {...old,cursor:batch.cursor,events:[...batch.events.reverse(),...(old.events ?? [])].slice(0,200)} : old);
+            }
+          }
+          if (buffer || !frames) throw Error();
+        } catch {
+          if (!active) return;
+          mark(true);
+          await new Promise(resolve=>setTimeout(resolve,1500));
+        }
+      }
+    }
+    void resume();
+    return () => {active=false; controller.abort();};
+  }, [token,snapshot?.ledger, snapshot?.role]);
+
+  async function searchPage(cursor=0) {
+    try {
+      const params = new URLSearchParams({cursor:String(cursor),q:query,decision:filter,ledger:snapshot?.ledger ?? ""});
+      const response=await fetch("/v1/ops/search?"+params,{headers:{Authorization:"Bearer "+token},
+        signal:AbortSignal.timeout(5500),redirect:"error",cache:"no-store"});
+      if (!response.ok) throw Error();
+      page(await response.json());
+    } catch { page(undefined); report("Search unavailable. Refresh before continuing."); }
+  }
+
   async function post(path: string, body: string, match = "", reason = "") {
     report("Submitting…");
     try {
@@ -62,10 +117,12 @@ function Session({token, disconnect}: {token: string; disconnect: () => void}) {
     refresh(n => n + 1);
   }
   const s = snapshot;
+  const events=history?.events ?? s?.events ?? [];
   return <section className="panel live">
     <button onClick={disconnect}>Disconnect</button>
     {offline ? <p role="alert">Access denied or dependency unavailable. Live data suspended.</p> :
       s ? <strong>Live · {s.role} · refreshed {new Date(s.at).toLocaleTimeString()}</strong> : " Connecting…"}
+    {stale && <p role="alert">Stream stale · reconnecting from the last cursor</p>}
     {message && <pre role="status">{message}</pre>}
     {s?.events && <>
       <h2>Enforcement activity</h2>
@@ -74,16 +131,20 @@ function Session({token, disconnect}: {token: string; disconnect: () => void}) {
       </select> Pending approvals · {s.pending ?? "disabled"}
       <div style={{overflowX:"auto"}}><table><thead><tr>{["UTC","Agents","Calls","Denied","Policy p50 µs","p95 µs"].map(x => <th key={x}>{x}</th>)}</tr></thead>
         <tbody>{s.trend?.map(d => <tr key={d.day}><td>{d.day}</td><td>{d.agents}</td><td>{d.calls}</td><td>{d.denied}</td><td>{d.p50 || "—"}</td><td>{d.p95 || "—"}</td></tr>)}</tbody></table></div>
-      <h2>Latest 200 ledger events</h2>
-      <input placeholder="Search any trace field" aria-label="Search live events" value={query} onChange={e => search(e.target.value)} />
-      <select aria-label="Event decision" value={filter} onChange={e => select(e.target.value)}>
+      <h2>{history ? "Historical results" : "Latest 200 ledger events"}</h2>
+      <input placeholder="Search any trace field" aria-label="Search live events" value={query} onChange={e => {page(undefined);search(e.target.value)}} />
+      <select aria-label="Event decision" value={filter} onChange={e => {page(undefined);select(e.target.value)}}>
         {["","allow","deny","require_approval","review"].map(v => <option key={v} value={v}>{v || "All decisions"}</option>)}
       </select>
-      <a download="events.jsonl" href={"data:application/x-ndjson;charset=utf-8," + encodeURIComponent(s.events.map(e => JSON.stringify(e)).join("\n"))}>Export events</a>
-      {s.events.filter(e => (!filter || filter === e.decision) && pretty(e).toLowerCase().includes(query.toLowerCase())).map(e =>
-        <details key={e.request_id + e.stage}><summary>{new Date(e.at).toLocaleTimeString()} · {e.agent} {e.operation} {e.resource} · {e.stage} · {e.decision} {e.reason} {e.status}</summary>
+      <button onClick={()=>searchPage()}>Search ledger</button>
+      {history?.more && <button onClick={()=>searchPage(history.cursor)}>Older results</button>}
+      {history && <button onClick={()=>page(undefined)}>Back to live</button>}
+      <a download="events.jsonl" href={"data:application/x-ndjson;charset=utf-8," + encodeURIComponent(events.map(e => JSON.stringify(e)).join("\n"))}>Export events</a>
+      {events.filter(e => (!filter || filter === e.decision) && pretty(e).toLowerCase().includes(query.toLowerCase())).map((e,i) =>
+        <details key={e.request_id + e.stage+i}><summary>{new Date(e.at).toLocaleTimeString()} · {e.agent} {e.operation} {e.resource} · {e.stage} · {e.decision} {e.reason} {e.status}</summary>
           <pre>{pretty(e)}</pre>
-          <button onClick={() => search(e.request_id)}>Find related events</button>
+          <button onClick={() => {page(undefined);search(e.request_id)}}>Find related events</button>
+          <button onClick={() => post("ops/details", e.request_id)}>Decision and review history</button>
           <button onClick={() => post("ops/replay", e.request_id)}>Replay policy</button>
         </details>)}
       <h2>Ledger integrity</h2>
@@ -101,6 +162,7 @@ function Session({token, disconnect}: {token: string; disconnect: () => void}) {
     {s?.tools && <><h2>Registered tools · {s.tools.length}</h2>{s.tools.map(t =>
       <details key={t.name}><summary>{t.server} · {t.name} · {t.quarantined ? "Quarantined" : "Registered"}</summary>
         <pre>{pretty(t)}</pre>
+        <button onClick={()=>post("ops/history",t.name)}>Definition changes and quarantine history</button>
         {t.quarantined && <button onClick={() => post("ops/reapprove",t.name,t.pin)}>Recheck and restore reviewed pin</button>}
       </details>)}</>}
     {s?.revision && <><h2>Access policy</h2><pre>{s.revision}</pre>

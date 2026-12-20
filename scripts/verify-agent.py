@@ -91,19 +91,27 @@ def check(binary, folder, port):
                AGENTBOUND_MODEL_CLEARANCE="confidential",
                AGENTBOUND_AUDIT_DATABASE_URL=os.environ["AGENTBOUND_TEST_APPROVAL_DATABASE_URL"],
                AGENTBOUND_APPROVAL_DATABASE_URL=os.environ["AGENTBOUND_TEST_APPROVAL_DATABASE_URL"],
-               AGENTBOUND_REVIEWERS=str(reviews))
+               AGENTBOUND_REVIEWERS=str(reviews),
+               AGENTBOUND_OBSERVER_TOKEN=secrets.token_hex(32),
+               AGENTBOUND_POLICY_ADMIN_TOKEN=secrets.token_hex(32))
+    if os.getenv("AGENTBOUND_TEST_ARTIFACT_REDIS_URL"):
+        env["AGENTBOUND_ARTIFACT_REDIS_URL"] = os.environ["AGENTBOUND_TEST_ARTIFACT_REDIS_URL"]
+        if os.getenv("SSL_CERT_FILE"):
+            env["SSL_CERT_FILE"] = os.environ["SSL_CERT_FILE"]
+    if os.getenv("AGENTBOUND_TEST_BROWSER"):
+        env["AGENTBOUND_DASHBOARD_DIR"] = str(Path("dashboard/out").resolve())
     grant = claims_for_test()
     access = json.loads(Path("examples/access.json").read_text())
     access["roles"]["research"].append(dict(effect="allow", task="triage", tool="mcp_call",
         resource="review__fixture_read", arguments={"resource": ["public/welcome"]}))
-    access["grants"] = {"demo": grant}
+    access["grants"] = {}
     policy = Path(folder)/"policy.json"
     policy.write_text(json.dumps(access))
     ring = Path(folder)/"ring"
     ring.write_text(json.dumps({"active":"test","keys":{"test":secrets.token_hex(32)}}))
     ring.chmod(0o600)
     env.update(AGENTBOUND_KEY_RING=str(ring),AGENTBOUND_ACCESS_POLICY=str(policy))
-    token = subprocess.check_output([binary,"issue","demo"],env=env,text=True).strip()
+
     @contextmanager
     def replica():
         with socket.socket() as sock:
@@ -129,7 +137,16 @@ def check(binary, folder, port):
             gateway.wait(timeout=5)
 
     with replica() as url:
+        admin = AgentBoundClient(url, env["AGENTBOUND_POLICY_ADMIN_TOKEN"], "admin")
+        observer = AgentBoundClient(url, env["AGENTBOUND_OBSERVER_TOKEN"], "observer")
+        operator = AgentBoundClient(url, reviewer, "operator")
+        access["grants"] = {"parent": dict(grant, jti="parent"), "demo": dict(grant, parent="parent")}
+        admin.register(access, admin.snapshot()["revision"])
+        graph = json.loads(subprocess.check_output([binary, "graph", "--local", "--registered"], env=env))
+        assert graph["capabilities"] >= 4 and not graph["truncated"]
+        token = subprocess.check_output([binary,"issue","demo"],env=env,text=True).strip()
         client = AgentBoundClient(url, token, "s")
+        assert client.discover()[0]["name"] == "docs__fixture_read"
         def rpc(method, params, endpoint=url):
             query = Request(endpoint+"/mcp", json.dumps(dict(
                 jsonrpc="2.0", id=1, method=method, params=params)).encode(),
@@ -142,16 +159,15 @@ def check(binary, folder, port):
         args = {"resource": "public/welcome"}
         pending = rpc("tools/call", dict(name="review__fixture_read", arguments=args))
         op = pending["structuredContent"]["approval_id"]
-        review_url = url + "/v1/approvals/" + op
-        headers = {"Authorization": "Bearer " + reviewer}
-        with urlopen(Request(review_url, headers=headers), timeout=5) as reply:
-            record = json.load(reply)
-        headers.update({"If-Match": '"' + record["digest"] + '"', "X-Review-Reason": "verified"})
-        with urlopen(Request(review_url, headers=headers, method="POST"), timeout=5) as reply:
-            assert reply.status == 204
+        record = operator.review(op)
+        assert record["request"]["risk"] == "high"
+        operator.review(op, record["digest"])
+        dispatched = []
         def retry(endpoint):
             try:
-                reply = AgentBoundClient(endpoint, token, "s").mcp_call("review__fixture_read", args, approval_id=op)
+                sender = AgentBoundClient(endpoint, token, "s")
+                reply = sender.mcp_call("review__fixture_read", args, approval_id=op)
+                dispatched.append(sender.last_request_id)
                 return reply["operation_id"] == op
             except InvocationError as exc:
                 assert exc.status == 403
@@ -159,6 +175,19 @@ def check(binary, folder, port):
 
         with replica() as second, ThreadPoolExecutor(2) as workers:
             assert sum(workers.map(retry, [url, second])) == 1
+        details = observer.trace(dispatched[0])
+        assert details["delivery"] == "confirmed" and details["review_history"][-1]["state"] == "consumed"
+        assert not retry(url)
+        for role in (admin, operator, AgentBoundClient(url,env["AGENTBOUND_TOOL_ADMIN_TOKEN"],"tools")):
+            try:
+                role.trace(dispatched[0])
+            except InvocationError as exc:
+                assert exc.status in (401,403)
+            else:
+                raise AssertionError("observer credential required")
+        if os.getenv("AGENTBOUND_TEST_BROWSER"):
+            subprocess.run(["node","dashboard/e2e/ledger.mjs",url,dispatched[0]],
+                           env=dict(os.environ,TEST_OBSERVER=env["AGENTBOUND_OBSERVER_TOKEN"]),check=True)
         tool = rpc("tools/call", dict(name="docs__fixture_read", arguments={"resource": "public/welcome"}))
         assert "Synthetic fixture result" not in json.dumps(tool)
         result = client.run_agent("summarize", [tool["structuredContent"]["artifact"]])

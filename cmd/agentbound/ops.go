@@ -71,6 +71,10 @@ func registerOps(m *http.ServeMux, a *auditStore, s *approvalService, p *mcpProx
 			}
 			for role, token := range roles {
 				if matchesBearer(r, token) {
+					if role == "observer" && r.Method == "GET" && r.URL.Path == "/v1/ops/stream" {
+						o.stream(ctx, w, r)
+						return
+					}
 					result, err := o.run(ctx, w, r, role)
 					if err != nil {
 						w.WriteHeader(503)
@@ -119,6 +123,13 @@ func registerOps(m *http.ServeMux, a *auditStore, s *approvalService, p *mcpProx
 func (o *operations) run(ctx context.Context, w http.ResponseWriter, r *http.Request, role string) (any, error) {
 	path := strings.TrimPrefix(r.URL.Path, "/v1/ops/")
 	out := map[string]any{"role": role, "at": time.Now().UTC()}
+	if role == "observer" && r.Method == "GET" && path == "search" {
+		cursor, err := parseCursor(r)
+		if err != nil {
+			return nil, err
+		}
+		return o.page(ctx, r, cursor)
+	}
 	if r.Method == "GET" && path == "snapshot" {
 		switch role {
 		case "observer":
@@ -196,6 +207,8 @@ func (o *operations) run(ctx context.Context, w http.ResponseWriter, r *http.Req
 	}
 	if role == "observer" {
 		switch path {
+		case "details":
+			return o.details(ctx, string(b))
 		case "verify":
 			var anchor *auditCheckpoint
 			if len(b) > 0 && (strictDecode(b, &anchor) != nil || anchor == nil || anchor.Sequence < 1) {
@@ -354,7 +367,7 @@ func (o *operations) overview(ctx context.Context, out map[string]any, period st
 		}
 		out["pending"] = n
 	}
-	events, e := o.audit.db.QueryContext(ctx, "SELECT event FROM agentbound_audit_events ORDER BY sequence DESC LIMIT 200")
+	events, e := o.audit.db.QueryContext(ctx, "SELECT sequence,event,(SELECT id FROM agentbound_audit_ledger) FROM agentbound_audit_events ORDER BY sequence DESC LIMIT 200")
 	if e != nil {
 		return e
 	}
@@ -363,8 +376,14 @@ func (o *operations) overview(ctx context.Context, out map[string]any, period st
 	for events.Next() {
 		var b []byte
 		var a auditEvent
-		if events.Scan(&b) != nil || json.Unmarshal(b, &a) != nil {
+		var seq int64
+		var ledger string
+		if events.Scan(&seq, &b, &ledger) != nil || json.Unmarshal(b, &a) != nil {
 			return errAccess
+		}
+		if len(recent) == 0 {
+			out["cursor"] = seq
+			out["ledger"] = ledger
 		}
 		recent = append(recent, a)
 	}

@@ -123,3 +123,46 @@ class AgentBoundClient:
         return self.invoke("flow_deliver", {
             "resource": "enterprise/" + alias, "inputs": [artifact],
         }, approval_id=approval_id)
+
+    def _api(self, path, body=None, headers=None):
+        request = Request(self._url.removesuffix("/v1/invoke") + path, data=body,
+                          headers={"Authorization": "Bearer " + self._token,
+                                   "Content-Type": "application/json",
+                                   **(headers or {})})
+        try:
+            with self._opener.open(request, timeout=self._timeout) as reply:
+                if reply.status == 204:
+                    return None
+                data = reply.read(2_097_153)
+                if len(data) > 2_097_152:
+                    raise InvocationError(reply.status, "response_too_large")
+                return json.loads(data)
+        except HTTPError as exc:
+            raise InvocationError(exc.code, "operation_failed") from None
+
+    def discover(self):
+        reply = self._api("/mcp", json.dumps(dict(jsonrpc="2.0", id=1,
+                          method="tools/list", params={})).encode(),
+                          {"X-AgentBound-Session": self._session})
+        return reply["result"]["tools"]
+
+    def snapshot(self):
+        return self._api("/v1/ops/snapshot")
+
+    def register(self, policy, revision):
+        """Policy administrator publishes a complete reviewed registration set."""
+        return self._api("/v1/ops/publish", json.dumps(dict(policy, version=1)).encode(),
+                         {"If-Match": revision})
+
+    def review(self, operation, digest=None, *, action="approve", reason="verified"):
+        import re
+        if not re.fullmatch("[0-9a-f]{32}", operation) or action not in ("approve", "reject", "cancel"):
+            raise ValueError("invalid review request")
+        path = "/v1/approvals/" + operation
+        if digest is None:
+            return self._api(path)
+        return self._api(path + "?action=" + action, b"",
+                         {"If-Match": '"' + digest + '"', "X-Review-Reason": reason})
+
+    def trace(self, request_id):
+        return self._api("/v1/ops/details", request_id.encode())

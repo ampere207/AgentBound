@@ -279,14 +279,20 @@ func (s *approvalService) invoke(ctx context.Context, claims delegation, p propo
 	}
 	hash := sha256.Sum256(request)
 	digest := hex.EncodeToString(hash[:])
+	cache, _ := s.flows.artifacts.(*redisArtifacts)
 	if len(ids) == 0 {
 		expires := minTime(data.expires, minTime(time.Now().Add(approvalLifetime), time.Unix(claims.ExpiresAt, 0)))
 		id, err := s.store.create(ctx, digest, request, expires)
 		if err != nil {
 			return deny(http.StatusServiceUnavailable, "approvals_unavailable")
 		}
+		cache.hint(ctx, "approval", id, digest, min(30*time.Second, time.Until(expires)))
 		d.ApprovalID = id
 		return http.StatusAccepted, d
+	}
+	var prior string
+	if cache.lookup(ctx, "replay", ids[0], &prior) || cache.lookup(ctx, "approval", ids[0], &prior) && prior != digest {
+		return deny(403, "approval_invalid")
 	}
 	if time.Now().Unix() >= claims.ExpiresAt {
 		return deny(403, "expired_grant")
@@ -316,6 +322,7 @@ func (s *approvalService) invoke(ctx context.Context, claims delegation, p propo
 		return deny(http.StatusForbidden, "approval_invalid")
 	}
 
+	cache.hint(ctx, "replay", ids[0], digest, approvalLifetime)
 	if h := sessionHistory(ctx); h != nil {
 		ev := auditEvent{RequestID: h.Root, Stage: "dispatch", Decision: "allow", Operation: p.Tool, Resource: p.Arguments.Resource, Approval: h.store.fingerprint("approval", []byte(ids[0])), ToolRevision: binding.ToolRevision, PolicyRevision: d.PolicyRevision}
 		if h.store.append(ctx, ev) != nil {

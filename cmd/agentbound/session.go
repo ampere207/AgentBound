@@ -68,6 +68,10 @@ func beginHistory(ctx context.Context, a *invocationAudit, c delegation, d decis
 	if e != nil {
 		return nil, e
 	}
+	var cached int64
+	if a.store.cache.lookup(ctx, "session", h.Owner, &cached) && cached > gen {
+		return nil, errProvenance
+	}
 	if gen > 0 {
 		var b []byte
 		e = tx.QueryRowContext(ctx, "SELECT facts FROM agentbound_decisions WHERE id=$1 AND owner=$2 AND generation=$3", prior, h.Owner, gen).Scan(&b)
@@ -111,7 +115,11 @@ func (h *history) finish(id string) error {
 	if e != nil || n != 1 {
 		return errors.New("lost reservation")
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	h.store.cache.hint(ctx, "session", h.Owner, h.Generation, time.Until(h.Until))
+	return nil
 }
 
 func (h *history) join(data *flowData) error {

@@ -155,7 +155,7 @@ The [derived-flow test](cmd/agentbound/flow_test.go) checks that the delivery co
 
 ## Explore the evidence
 
-**Live operations** connects to the gateway on the same origin. It polls every four seconds and clears stale data if a request fails. The observer can search recent events, inspect traces, view daily denials and policy p50/p95, export redacted evidence, reconstruct supported historical decisions and check a ledger anchor. Separate credentials unlock review, tool administration and policy publication.
+**Live operations** connects to the gateway on the same origin. It streams authenticated ledger batches, resumes by cursor and refreshes aggregates every four seconds. The observer can search historical events, inspect traces, view daily denials and policy p50/p95, export redacted evidence, reconstruct supported historical decisions and check a ledger anchor. Separate credentials unlock review, tool administration and policy publication.
 
 To test the console with real gateway events, build the static site and run the disposable stack.
 
@@ -286,7 +286,7 @@ An indirect injection can also influence **which action the agent chooses**. An 
 | [Broker · §4.6](cmd/agentbound/dispatch.go) | Reloadable credentials, scoped leases, shared quotas, durable operation IDs, outcome tracking and evidence-based reconciliation | Supply the credential and receipt services for the chosen provider. A remote service can ignore idempotency keys. |
 | [Review · §4.7](cmd/agentbound/approvals.go) | Named reviewers with tenant, risk and action restrictions, separation of duties, digest binding and transactional single-use consumption | Match reviewer identities to the issuer directory. The standalone demo retains a shared reviewer token. |
 | [Forensics · §4.8](cmd/agentbound/forensics.go) | Linked traces, protected evidence, checkpoint-verified archives and offline authorization replay | Requires separate checkpoint custody and a compatible rule version. Missing inputs are unverifiable. |
-| [Operations · §§6–7](dashboard/app/live.tsx) | Role-specific APIs, four-second polling, latest 200 events, 24-hour and seven-day statistics, OTLP metrics and traces | No continuous event stream, or full historical search. Redis holds encrypted artifacts. Shared session and replay caches are absent. Production TLS, encrypted volumes and agent sandboxing require deployment controls. |
+| [Operations · §§6–7](dashboard/app/live.tsx) | Role-specific APIs, resumable streams, historical search, review history, Redis session and replay hints, OTLP metrics and traces | PostgreSQL remains authoritative. Production TLS, encrypted volumes and agent sandboxing require deployment controls. |
 | [Acceptance · §§5 and 8](docs/evaluation.md) | Receiver counters, scripted AgentDojo comparisons, synthetic provider tests and Compose restart checks | A real-model run with live services, matched resource-cost measurements, uncertainty estimates, crash-boundary tests and multi-replica failure drills remain outstanding. |
 
 **Reading an incident trace.** An attempt records intent before execution checks finish. A consumed approval establishes that one request acquired permission to dispatch. A timeout or `execution_failed` after consumption can leave the remote effect unknown. Inspect `agentbound_operations` and use [independent receipt reconciliation](docs/operations.md#tool-trust-and-dispatch-23) before authorizing another attempt.

@@ -68,3 +68,44 @@ func TestRedisArtifactSharing(t *testing.T) {
 		t.Fatalf("expired artifact was not denied: %v", err)
 	}
 }
+
+func TestCacheCannotRestoreApproval(t *testing.T) {
+	dsn := os.Getenv("AGENTBOUND_TEST_ARTIFACT_REDIS_URL")
+	if dsn == "" {
+		t.Skip("redis")
+	}
+	a := securityStore(t)
+	cache, e := newRedisArtifacts(dsn, bytes.Repeat([]byte{3}, 32))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer cache.client.Close()
+	s := approvalStore{a.db}
+	ctx := context.Background()
+	digest, _ := randomAuditID()
+	id, err := s.create(ctx, digest, []byte("{}"), time.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, e := s.transition(ctx, id, digest, "pending", "approved"); !ok || e != nil {
+		t.Fatal(e)
+	}
+	if ok, e := s.dispatch(ctx, id, digest); !ok || e != nil {
+		t.Fatal(e)
+	}
+	cache.hint(ctx, "approval", id, digest, time.Minute)
+	var got string
+	if !cache.lookup(ctx, "approval", id, &got) || got != digest {
+		t.Fatal("missing hint")
+	}
+	for range 2 {
+		if ok, e := s.dispatch(ctx, id, digest); ok || e != nil {
+			t.Fatal("consumption restored", e)
+		}
+		cache.client.Del(ctx, "agentbound:v1:approval:"+digestOf(id))
+	}
+	cache.client.Close()
+	if cache.ping(ctx) == nil || cache.lookup(ctx, "approval", id, &got) {
+		t.Fatal("outage")
+	}
+}

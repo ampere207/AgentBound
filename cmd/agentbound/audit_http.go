@@ -71,6 +71,9 @@ func (a *invocationAudit) record(ctx context.Context, stage string, status int, 
 	}
 	e := a.event
 	if a.facts != nil {
+		if d.ApprovalID != "" {
+			a.facts.OperationID = d.ApprovalID
+		}
 		raw, err := json.Marshal(a.facts.minimum())
 		if err != nil {
 			return false
